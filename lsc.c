@@ -31,9 +31,25 @@ main(int argc, char **argv){
 #define LIST_MAX 512 // psycho is you have more than this many files in a directory
   wchar_t *list[LIST_MAX];
   size_t list_size = 0;
+
+  /*
+   *  extra added so I can format it as:
+   *  (d)  directory_entry
+   *       file
+   *       ...
+   */
+  size_t extra = wcslen(L"(d)  ");
   while((ent = readdir(target_d)) != NULL && list_size < LIST_MAX){
     wchar_t went[NAME_MAX] = {0};
-    mbstowcs(went, ent->d_name, NAME_MAX);
+    if(ent->d_type == DT_DIR){
+      wcscpy(went, L"(d)  ");
+    }else{
+      wcscpy(went, L"     ");
+    }
+    mbstowcs(went + extra, ent->d_name, NAME_MAX - extra);
+
+
+
     list[list_size] = calloc(wcslen(went) + 1, sizeof(wchar_t));
     memcpy(list[list_size], went, (sizeof(wchar_t) * wcslen(went)) + 1);
     list_size++;
@@ -76,7 +92,7 @@ exit_loop:
   endwin();
   if(choice != -1){
     char dir[PATH_MAX];
-    wcstombs(dir, top.data.selection.entries[choice], PATH_MAX);
+    wcstombs(dir, (top.data.selection.entries[choice])+extra, PATH_MAX);
     realpath(dir, dir);
     memset(target, 0, sizeof(target));
     strcpy(target, dir);
