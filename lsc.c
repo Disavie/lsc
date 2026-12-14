@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <wchar.h>
 #define OUTFILE "/tmp/lsc.out"
+#define CTRL_U 0x15
 
 
 
@@ -56,6 +57,7 @@ main(int argc, char **argv){
   }
   initscr();
   noecho();
+  cbreak();
   mousemask(ALL_MOUSE_EVENTS & ~REPORT_MOUSE_POSITION,NULL);
   refresh();
 
@@ -70,13 +72,19 @@ main(int argc, char **argv){
   top.updater(&top);
   int choice = -1;
 
+  char filter_buf[PATH_MAX];
+  size_t filter_buf_idx = 0;
+
   while(1){
     top.updater(&top);
     doupdate();
     int ch = getch();
 
     switch(ch){
-      case 'q': goto exit_loop;
+      case 'q': 
+      case CTRL_C: goto exit_loop;
+      case CTRL_D: top.curs.y-=LINES/2; break;
+      case CTRL_U: top.curs.y+=LINES/2; break;
       case 'h': top.curs.x--; break;
       case 'l': top.curs.x++; break;
       case 'j': top.curs.y++; break;
