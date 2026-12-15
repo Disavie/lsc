@@ -96,7 +96,7 @@ main(int argc, char **argv){
   while((opt = getopt(argc, argv, opts)) != -1){
     switch(opt){
       case 'n':
-        flags &= ~NOFOLLOW;
+        flags |= NOFOLLOW;
         break;
       case 'r':
         flags |= REVERSE;
