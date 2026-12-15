@@ -59,7 +59,6 @@ static void stat_dirent(const struct dirent *restrict d, struct stat *restrict s
 wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
 static void bits_to_perms(char *bitstr, size_t n);
 static void delete_sel(void); 
-static void rename_sel(void);  
 static void create_sel(void);  
 static void mkdir_sel(void);   
 static void select_sel(void);  
@@ -67,6 +66,8 @@ static void nav_back_sel(void);
 static void nav_forw_sel(void);
 static int retrieve_last_idx_from_cache(FILE *fd, const char *target);
 int update_cache(const char *cachefile, const char *target, int idx);
+static int _rename(int n, char **argv);
+static int _mkdir(int n, char **argv);
 /*
  *  extra added so I can format it as:
  *  (d)  directory_entry
@@ -76,6 +77,7 @@ int update_cache(const char *cachefile, const char *target, int idx);
 static size_t extra;
 static const char *home;
 static char cachefile[PATH_MAX];
+static char general_buffer[PATH_MAX];
 static inline void clear_cachefile(void ){
   FILE *fd = fopen(cachefile, "w");
   fclose(fd);
@@ -210,7 +212,10 @@ this_is_the_start:;
   int quit = NOP;
   windowhandle *active = &top; 
   mode_e mode = NAV;
-  int (*action)(const char *old, const char *new) = NULL;
+  int (*action)(int , char **) = NULL;
+  char *action_argv[8] = {0};
+  int action_argc = 0;
+
 
 
   while(1){
@@ -275,15 +280,12 @@ this_is_the_start:;
                     break;
                   case ACTION:
                     {
-                    char existing[PATH_MAX];
-                    wcstombs(existing, top.data.selection.entries[choice] + extra, PATH_MAX);
-                    char *existing_rp = realpath(existing, NULL);
-                    int rc = action(existing_rp, search.data.input.input);
+                    int rc = action(action_argc, action_argv);
+                    fprintf(stderr, "couldnt rename \n%s to\n %s\n", action_argv[0], action_argv[1]);
                     if(rc == -1){
                       char *e = strerror(errno);
-                      fprintf(stderr, "couldnt rename \n%s to\n %s\n\t %s \n", existing_rp, search.data.input.input, e);
+                      fprintf(stderr, "couldnt rename \n%s to\n %s\n\t %s \n", action_argv[0], action_argv[1], e);
                     }
-                    free(existing_rp);
                     choice = -1;
                     goto exit_loop;
                     }
@@ -305,14 +307,19 @@ this_is_the_start:;
                 break;
       case action_create:
                 if(mode == NAV){
-                  rename_sel();
+                  mode = ACTION;
+                  
                 }else{
                   goto _write;
                 }
                 break;
       case action_mkdir:
                 if(mode == NAV){
+                  char sels[PATH_MAX];
+                  wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
+                  char *sels_rp = realpath(sels, NULL);
                   mkdir_sel();
+                  free(sels_rp);
                 }else{
                   goto _write;
                 }
@@ -320,7 +327,7 @@ this_is_the_start:;
       case action_rename:
                 if(mode == NAV){
                   mode = ACTION;
-                  action = rename;
+                  action = _rename;
                   char sels[PATH_MAX];
                   wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
                   char *sels_rp = realpath(sels, NULL);
@@ -331,7 +338,13 @@ this_is_the_start:;
                     search.curs.x += rc;
                     i++;
                   }
+
+                  memset(general_buffer, 0, sizeof(general_buffer));
+                  strcpy(general_buffer, sels_rp);
                   free(sels_rp);
+                  action_argv[0] =  general_buffer;
+                  action_argv[1] = search.data.input.input;
+                  action_argc = 2;
                 }else{
                   goto _write;
                 }
@@ -492,8 +505,6 @@ bits_to_perms(char *bitstr, size_t n){
     bitstr[i] = bitstr[i] == '1' ? replace : unset;
   }
 }
-static void delete_sel(void){} 
-static void rename_sel(void){}  
 static void create_sel(void){}  
 static void mkdir_sel(void){}   
 static void select_sel(void){}  
@@ -557,4 +568,19 @@ update_cache(const char *cachefile, const char *target, int idx){
     return -1;
   }
   return rename(tmpfile, cachefile);
+}
+int
+_remove(int argc, char **argv){
+  assert(argc == 1);
+  char *path = argv[1];
+  remove(path);
+  return 0;
+}
+
+int
+_rename(int argc, char **argv){
+  assert(argc == 2);
+  char *old = argv[0];
+  char *new = argv[1];
+  return rename(old,new);
 }
