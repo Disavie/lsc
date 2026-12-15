@@ -25,6 +25,7 @@ static size_t extra;
 
 int
 main(int argc, char **argv){
+  int r = EXIT_FAILURE;
   setlocale(LC_ALL, "");
   const char *opts = "";
   int opt;
@@ -150,6 +151,7 @@ main(int argc, char **argv){
 exit_loop:
   endwin();
   if(choice != -1){
+    r = EXIT_SUCCESS;
     char dir[PATH_MAX];
     wcstombs(dir, (top.data.selection.entries[choice])+extra, PATH_MAX);
     realpath(dir, dir);
@@ -165,10 +167,14 @@ exit_loop:
   delete_wh(&search);
   delete_wh(&top);
 
-  return EXIT_SUCCESS;
+  return r;
 }
 
 
+/*
+ * To Do:
+ * pull this into the main nchelper library
+ */
 void
 change_selection(windowhandle *wh, const int index){
   int my, mx;
