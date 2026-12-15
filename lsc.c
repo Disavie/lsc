@@ -58,16 +58,12 @@ static int s_time(const void *a, const void *b);
 static void stat_dirent(const struct dirent *restrict d, struct stat *restrict s);
 wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
 static void bits_to_perms(char *bitstr, size_t n);
-static void delete_sel(void); 
-static void create_sel(void);  
-static void mkdir_sel(void);   
 static void select_sel(void);  
-static void nav_back_sel(void);
-static void nav_forw_sel(void);
 static int retrieve_last_idx_from_cache(FILE *fd, const char *target);
 int update_cache(const char *cachefile, const char *target, int idx);
 static int _rename(int n, char **argv);
 static int _mkdir(int n, char **argv);
+static int _create(int n, char **argv);
 
 
 /*
@@ -284,7 +280,7 @@ this_is_the_start:;
                     {
                     if(action == _rename)
                       action_argv[1] = search.data.input.input;
-                    if(action == _mkdir)
+                    if(action == _mkdir | action == _create)
                       action_argv[0] = search.data.input.input;
                     int rc = action(action_argc, action_argv);
                     if(rc == -1){
@@ -313,7 +309,19 @@ this_is_the_start:;
       case action_create:
                 if(mode == NAV){
                   mode = ACTION;
-                  
+                  action = _create;
+                  char sels[PATH_MAX];
+                  wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
+                  memset(general_buffer, 0, sizeof(general_buffer));
+                  snprintf(general_buffer, PATH_MAX, "%s/", target);
+                  size_t len = strlen(general_buffer);
+                  size_t i = 0;
+                  while(i < len){
+                    int rc = write_to_input_wh(&search, general_buffer[i]);
+                    search.curs.x += rc;
+                    i++;
+                  }
+                  action_argc = 1;
                 }else{
                   goto _write;
                 }
@@ -516,8 +524,6 @@ bits_to_perms(char *bitstr, size_t n){
     bitstr[i] = bitstr[i] == '1' ? replace : unset;
   }
 }
-static void create_sel(void){}  
-static void mkdir_sel(void){}   
 static void select_sel(void){}  
 int
 retrieve_last_idx_from_cache(FILE *fd, const char *target){
@@ -600,4 +606,9 @@ int
 _mkdir(int n, char **argv){
   assert(n == 1);
   return mkdir(argv[0], 0755);
+}
+int
+_create(int n, char **argv){
+  assert(n == 1);
+  return fclose(fopen(argv[0], "w"));
 }
