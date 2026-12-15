@@ -98,7 +98,6 @@ main(int argc, char **argv){
     }
   }
 
-  //fwprintf(stderr, L"optind %ld argc %ld\n", optind, argc);
   char target[PATH_MAX] = {0};
   if(optind < argc){
     realpath(argv[optind], target);
@@ -236,8 +235,10 @@ this_is_the_start:;
                 }
                 break;
       case KEY_ENTER:
-                choice = top.data.selection.selection;
-                goto exit_loop;
+                if(list[top.data.selection.selection].type == DT_DIR){
+                  choice = top.data.selection.selection;
+                  goto exit_loop;
+                }
                 break;
       case action_delete:
                 if(mode == NAV){
@@ -332,25 +333,6 @@ exit_loop:
 }
 
 
-/*
- * To Do:
- * pull this into the main nchelper library
- */
-void
-change_selection(windowhandle *wh, const int index){
-  int my, mx;
-  get_inside_size(wh, &my, &mx);
-  int *rin = &wh->data.selection.rin;
-  if(index > *rin + my){
-    while(*rin + my < index)
-      (*rin)++;
-  }else if(index < *rin){
-    while(*rin > index)
-      (*rin)--;
-  }
-  wh->curs.y =  index + get_border_offset(wh) - *rin;
-}
-
 /* Will make this better later im too lazy right now*/
 int
 match_selection_to_search(const wchar_t *srch, const selection_wh_data *data){
@@ -415,7 +397,8 @@ ei_list_to_wcsl(const entry_info_t * entries, const size_t n){
 
   return list;
 }
-static void bits_to_perms(char *bitstr, size_t n){
+void
+bits_to_perms(char *bitstr, size_t n){
   char replace = '-';
   char unset   = '-';
   for(size_t i = 0; i < n; i++){
