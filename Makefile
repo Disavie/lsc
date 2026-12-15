@@ -1,6 +1,6 @@
 INSTALL_TO = ${HOME}/.local/bin/
 CLINK = -lnchelper -lncursesw -lmutil
-CFLAGS = --std=c99
+#CFLAGS = --std=c99
 CFLAGS = --std=c99 -lasan -fsanitize=address
 OTHER_FILES = ${HOME}/.cache/lsc_startat /tmp/lsc.out
 

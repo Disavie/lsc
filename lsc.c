@@ -271,17 +271,18 @@ this_is_the_start:;
                 }
                 break;
       case KEY_ENTER:
-                choice = top.data.selection.selection;
                 switch(mode){
                   case NAV:
+                    choice = top.data.selection.selection;
                     if(list[top.data.selection.selection].type == DT_DIR){
                       goto exit_loop;
                     }
                     break;
                   case ACTION:
                     {
+                    if(action == _rename)
+                      action_argv[1] = search.data.input.input;
                     int rc = action(action_argc, action_argv);
-                    fprintf(stderr, "couldnt rename \n%s to\n %s\n", action_argv[0], action_argv[1]);
                     if(rc == -1){
                       char *e = strerror(errno);
                       fprintf(stderr, "couldnt rename \n%s to\n %s\n\t %s \n", action_argv[0], action_argv[1], e);
@@ -330,20 +331,17 @@ this_is_the_start:;
                   action = _rename;
                   char sels[PATH_MAX];
                   wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
-                  char *sels_rp = realpath(sels, NULL);
-                  size_t len = strlen(sels_rp);
+                  memset(general_buffer, 0, sizeof(general_buffer));
+                  realpath(sels, general_buffer);
+                  size_t len = strlen(general_buffer);
                   size_t i = 0;
                   while(i < len){
-                    int rc = write_to_input_wh(&search, sels_rp[i]);
+                    int rc = write_to_input_wh(&search, general_buffer[i]);
                     search.curs.x += rc;
                     i++;
                   }
-
-                  memset(general_buffer, 0, sizeof(general_buffer));
-                  strcpy(general_buffer, sels_rp);
-                  free(sels_rp);
                   action_argv[0] =  general_buffer;
-                  action_argv[1] = search.data.input.input;
+                  //Set action_argv[1] to input later, causing may make the pointer change
                   action_argc = 2;
                 }else{
                   goto _write;
