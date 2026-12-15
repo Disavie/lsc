@@ -68,6 +68,8 @@ static int retrieve_last_idx_from_cache(FILE *fd, const char *target);
 int update_cache(const char *cachefile, const char *target, int idx);
 static int _rename(int n, char **argv);
 static int _mkdir(int n, char **argv);
+
+
 /*
  *  extra added so I can format it as:
  *  (d)  directory_entry
@@ -282,6 +284,8 @@ this_is_the_start:;
                     {
                     if(action == _rename)
                       action_argv[1] = search.data.input.input;
+                    if(action == _mkdir)
+                      action_argv[0] = search.data.input.input;
                     int rc = action(action_argc, action_argv);
                     if(rc == -1){
                       char *e = strerror(errno);
@@ -316,11 +320,20 @@ this_is_the_start:;
                 break;
       case action_mkdir:
                 if(mode == NAV){
+                  mode = ACTION;
+                  action = _mkdir;
                   char sels[PATH_MAX];
                   wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
-                  char *sels_rp = realpath(sels, NULL);
-                  mkdir_sel();
-                  free(sels_rp);
+                  memset(general_buffer, 0, sizeof(general_buffer));
+                  snprintf(general_buffer, PATH_MAX, "%s/", target);
+                  size_t len = strlen(general_buffer);
+                  size_t i = 0;
+                  while(i < len){
+                    int rc = write_to_input_wh(&search, general_buffer[i]);
+                    search.curs.x += rc;
+                    i++;
+                  }
+                  action_argc = 1;
                 }else{
                   goto _write;
                 }
@@ -567,6 +580,7 @@ update_cache(const char *cachefile, const char *target, int idx){
   }
   return rename(tmpfile, cachefile);
 }
+//Don't need this tbh
 int
 _remove(int argc, char **argv){
   assert(argc == 1);
@@ -581,4 +595,9 @@ _rename(int argc, char **argv){
   char *old = argv[0];
   char *new = argv[1];
   return rename(old,new);
+}
+int
+_mkdir(int n, char **argv){
+  assert(n == 1);
+  return mkdir(argv[0], 0755);
 }
