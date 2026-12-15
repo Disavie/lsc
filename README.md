@@ -13,7 +13,10 @@
 2. source lsc.sh in your .bashrc .zshrc etc..
 
 # Future
-- sort by directories at the top
-- sort by most recent
-- add / and ? to search
+[ ] sort by directories at the top
+[x] sort by most recent
+[x] add / and ? to search
+[ ] interop with $EDITOR
+[ ] add move, cut, delete commands
+[ ] nav forward and backward with h/l like lf
 
