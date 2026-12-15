@@ -293,7 +293,12 @@ this_is_the_start:;
                 break;
       case action_delete:
                 if(mode == NAV){
-                  delete_sel(); 
+                  char sels[PATH_MAX];
+                  wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
+                  char *sels_rp = realpath(sels, NULL);
+                  remove(sels_rp); 
+                  free(sels_rp);
+                  goto exit_loop;
                 }else{
                   goto _write;
                 }
