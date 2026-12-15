@@ -20,3 +20,7 @@
 [ ] add move, cut, delete commands
 [ ] nav forward and backward with h/l like lf
 
+# Options
+- -t Sort by time
+- -a Sort alphabetically (default)
+- -n Run once
