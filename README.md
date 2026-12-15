@@ -18,7 +18,7 @@
 [x] add / and ? to search
 [ ] interop with $EDITOR
 [ ] add move, cut, delete commands
-[ ] nav forward and backward with h/l like lf
+[x] nav forward and backward with h/l like lf
 [?] config *sort of done for now
 [ ] show more info about current file in a floating window
 
