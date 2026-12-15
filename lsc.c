@@ -17,7 +17,13 @@
 
 
 int match_selection_to_search(const wchar_t *srch, const selection_wh_data *data);
+size_t sum_wcs(const wchar_t *ws, size_t n);
 void change_selection(windowhandle *wh, const int index);
+void print_total(void *s){
+  fwprintf(stderr, L"%ls total: %ld\n", (wchar_t *)s, sum_wcs(s, wcslen((wchar_t *)s)));
+}
+/* To Do: add more sort methods */
+static int alphabetical(const void *a, const void *b);
 
 /*
  *  extra added so I can format it as:
@@ -77,6 +83,8 @@ this_is_the_start:;
     memcpy(list[list_size], went, (sizeof(wchar_t) * wcslen(went)) + 1);
     list_size++;
   }
+  qsort(list, list_size, sizeof(wchar_t *), alphabetical);
+
   initscr();
   noecho();
   cbreak();
@@ -231,4 +239,23 @@ match_selection_to_search(const wchar_t *srch, const selection_wh_data *data){
     i++;
   }
   return -1;
+}
+
+size_t 
+sum_wcs(const wchar_t *ws, size_t n){
+  size_t sum = 0;
+  for(size_t i = 0; i < n; i++)
+    sum+=ws[i];
+  return sum;
+}
+
+int
+alphabetical(const void *a, const void *b){
+  const wchar_t *wa = *(const wchar_t **)a;
+  const wchar_t *wb = *(const wchar_t **)b;
+
+  size_t totala = sum_wcs(wa, wcslen(wa));
+  size_t totalb = sum_wcs(wb, wcslen(wb));
+
+  return (totala > totalb) - (totala < totalb);
 }
