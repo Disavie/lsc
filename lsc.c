@@ -133,8 +133,21 @@ this_is_the_start:;
         goto exit_loop;
       case CTRL_D: top.curs.y+=LINES/2; break;
       case CTRL_U: top.curs.y-=LINES/2; break;
-      case 'j': if(active == &top) { top.curs.y++;} break; 
-      case 'k': if(active == &top) { top.curs.y--;} break;
+      case 'j':
+                   if(active == &top) {
+                     top.curs.y++;
+                     break;
+                   }else{
+                     goto _write;
+                   }
+      case 'k': 
+                   if(active == &top) {
+                     top.curs.y--;
+                     break;
+                   }else{
+                     goto _write;
+
+                   }
       case '?':
       case '/': active = &search; break;
       case KEY_ESCAPE: 
@@ -163,6 +176,7 @@ this_is_the_start:;
                 break;
       default:
                 {
+_write:
                   if(active == &search){
                     int i = write_to_input_wh(&search, ch);
                     search.curs.x += i;
