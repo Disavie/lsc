@@ -194,7 +194,7 @@ this_is_the_start:;
   }
   int idx = retrieve_last_idx_from_cache(fd,target);
   fclose(fd);
-  if(idx != -1)
+  if(idx >= 0)
     change_selection(&top, idx);
   top.updater(&top);
 
@@ -267,6 +267,22 @@ this_is_the_start:;
                 i = match_selection_to_search(tmp, &top.data.selection);
                 if(i != -1)
                   change_selection(&top, i);
+                }
+                break;
+      case '~':
+                if(mode == NAV){
+                  choice = -2;
+                  goto exit_loop;
+                }else{
+                  goto _write;
+                }
+                break;
+      case '-':
+                if(mode == NAV){
+                  choice = -3;
+                  goto exit_loop;
+                }else{
+                  goto _write;
                 }
                 break;
       case KEY_ENTER:
@@ -405,14 +421,16 @@ this_is_the_start:;
       default:
 _write:
                 {
-                  int i = write_to_input_wh(&search, ch);
-                  search.curs.x += i;
-                  if(mode == SEARCH){
-                    wchar_t tmp[PATH_MAX];
-                    mbstowcs(tmp, search.data.input.input, PATH_MAX);
-                    i = match_selection_to_search(tmp, &top.data.selection);
-                    if(i != -1){
-                      change_selection(&top, i);
+                  if(mode != NAV){
+                    int i = write_to_input_wh(&search, ch);
+                    search.curs.x += i;
+                    if(mode == SEARCH){
+                      wchar_t tmp[PATH_MAX];
+                      mbstowcs(tmp, search.data.input.input, PATH_MAX);
+                      i = match_selection_to_search(tmp, &top.data.selection);
+                      if(i != -1){
+                        change_selection(&top, i);
+                      }
                     }
                   }
                 }
@@ -423,12 +441,17 @@ exit_loop:
   if(choice != -1){
 
     update_cache(cachefile, target, choice);
-
     char dir[PATH_MAX] = {0};
-    wcstombs(dir, (top.data.selection.entries[choice])+extra, PATH_MAX);
-    realpath(dir, dir);
     memset(target, 0, sizeof(target));
-    strcpy(target, dir);
+    if(choice == -2){ //Special case to go to home;
+      strcpy(target, getenv("HOME"));
+    }else if(choice == -3){ //Special case to go to original dir;
+      strcpy(target, starting_dir);
+    }else{
+      wcstombs(dir, (top.data.selection.entries[choice])+extra, PATH_MAX);
+      realpath(dir, dir);
+      strcpy(target, dir);
+    }
 
 
   }

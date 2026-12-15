@@ -4,8 +4,18 @@
 - force close                   ^C
 - select directory              RETURN
 - search                        / ?
+- delete                        d
+- rename/move                   r
+- new file                      %
+- new dir                       D
+- go to home                    ~
+- go to original dir            -
 
 
+# Requirements
+    ncurses
+    nchelper (my really dope library)
+    mutil    (my other really dope library)
 
 # Install
 1. make install
@@ -17,7 +27,7 @@
 [x] sort by most recent
 [x] add / and ? to search
 [ ] interop with $EDITOR
-[ ] add move, cut, delete commands
+[?] add move, cut, delete commands *add cut
 [x] nav forward and backward with h/l like lf
 [?] config *sort of done for now
 [ ] show more info about current file in a floating window
