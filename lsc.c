@@ -15,6 +15,7 @@
 #define CTRL_U 0x15
 #define KEY_DEL 0x7F
 #define LOOP              UINT32_C(1)
+#define REVERSE           UINT32_C(1) << 1 //Nop
 #define DT_DIR		4
 static size_t extra;
 
@@ -47,7 +48,7 @@ int
 main(int argc, char **argv){
   int r = EXIT_FAILURE;
   setlocale(LC_ALL, "");
-  const char *opts = "lat";
+  const char *opts = "latr";
   int opt;
   int flags = 0;
   int (*sortmethod)(const void *, const void *) = s_alphabetical;
@@ -57,6 +58,9 @@ main(int argc, char **argv){
     switch(opt){
       case 'l':
         flags |= LOOP;
+        break;
+      case 'r':
+        flags |= REVERSE;
         break;
       case 'a':
         sortmethod = s_alphabetical;
@@ -105,10 +109,8 @@ this_is_the_start:;
     list[list_size].time = s.st_atim.tv_sec;
     list_size++;
   }
-  if(sortmethod == s_alphabetical)
-    qsort(list, list_size, sizeof(*list), sortmethod);
-  else if(sortmethod == s_time)
-    qsort(list, list_size, sizeof(*list), sortmethod);
+  qsort(list, list_size, sizeof(*list), sortmethod);
+
   wchar_t **wcslist = ei_list_to_wcsl(list, list_size);
   closedir(target_d);
 
@@ -123,10 +125,14 @@ this_is_the_start:;
   windowhandle top;
   init_wh(&top, WH_SELECTION);
   top.win = create_window(0,  0, LINES-3, COLS);
-  top.flags |=  NCH_SELECTION_WRAP ;
+  top.flags |=  NCH_SELECTION_WRAP | NCH_SHOW_TITLE;
   top.border_type = BORDER_ON;
   top.data.selection.entries = wcslist;
   top.data.selection.entries_count = list_size;
+  top.title = L"";
+  wchar_t wtarget[strlen(target) * sizeof(wchar_t)]; 
+  mbstowcs(wtarget, target, PATH_MAX);
+  top.title = wtarget;
   top.updater(&top);
 
 
@@ -140,7 +146,7 @@ this_is_the_start:;
 
   int choice = -1;
   int force_quit = 0;
-  windowhandle *active = &top;
+  windowhandle *active = &top; 
 
 
   while(1){
@@ -218,6 +224,7 @@ _write:
 
   }
 exit_loop:
+
   if(choice != -1){
     r = EXIT_SUCCESS;
     char dir[PATH_MAX];
@@ -225,6 +232,9 @@ exit_loop:
     realpath(dir, dir);
     memset(target, 0, sizeof(target));
     strcpy(target, dir);
+    for(size_t i = 0; i < list_size; i++)
+      free(wcslist[i]);
+    free(wcslist);
     if(flags & LOOP)
       goto this_is_the_start;
   }
@@ -232,7 +242,6 @@ exit_loop:
   for(size_t i = 0; i < list_size; i++)
     free(wcslist[i]);
   free(wcslist);
-
   FILE * f = fopen(OUTFILE, "w");
   fprintf(f, "%s",target);
   fclose(f);
@@ -294,7 +303,7 @@ s_time(const void *a, const void *b){
   long ta = ((const entry_info_t *)a)->time;
   long tb = ((const entry_info_t *)b)->time;
 
-  return (ta > tb) - (ta < tb);
+  return (ta < tb) - (ta > tb);
 }
 
 int
@@ -313,7 +322,8 @@ stat_dirent(const struct dirent *restrict d, struct stat *restrict s){
     perror("stat:");
   }
 }
-wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n){
+wchar_t **
+ei_list_to_wcsl(const entry_info_t * entries, const size_t n){
   wchar_t **list = calloc(n, sizeof(wchar_t *));
   for(size_t i = 0; i < n; i++)
     list[i] = entries[i].ws;
