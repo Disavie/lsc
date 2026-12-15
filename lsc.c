@@ -46,6 +46,13 @@ enum{
   FORCE_QUIT,
 };
 
+typedef enum{
+  START = -3,
+  HOME  = -2,
+  NONE  = -1,
+  NORMAL=  0,
+}choice_types_e;
+
 
 int match_selection_to_search(const wchar_t *srch, const selection_wh_data *data);
 size_t sum_wcs(const wchar_t *ws, size_t n);
@@ -69,7 +76,7 @@ static int _create(int n, char **argv);
 
 //Pull these into nchelper
 void clear_input_wh(windowhandle *wh);
-void write_str_to_input_wh(windowhandle *wh);
+void write_str_to_input_wh(windowhandle *wh, const char *str);
 
 
 /*
@@ -207,7 +214,7 @@ this_is_the_start:;
   search.flags |= NCH_SHOW_CURSOR;
 
 
-  int choice = -1;
+  int choice = NONE;
   int quit = NOP;
   mode_e mode = NAV;
   int (*action)(int , char **) = NULL;
@@ -269,17 +276,17 @@ this_is_the_start:;
                   change_selection(&top, i);
                 }
                 break;
-      case '~':
+      case action_home:
                 if(mode == NAV){
-                  choice = -2;
+                  choice = HOME;
                   goto exit_loop;
                 }else{
                   goto _write;
                 }
                 break;
-      case '-':
+      case action_start:
                 if(mode == NAV){
-                  choice = -3;
+                  choice = START;
                   goto exit_loop;
                 }else{
                   goto _write;
@@ -306,16 +313,10 @@ this_is_the_start:;
                       char *e = strerror(errno);
                       memset(general_buffer, 0, sizeof(general_buffer));
                       snprintf(general_buffer, PATH_MAX, "failed to complete action: %s", e);
-                      size_t len = strlen(general_buffer);
-                      size_t i = 0;
-                      while(i < len){
-                        int rc = write_to_input_wh(&search, general_buffer[i]);
-                        search.curs.x += rc;
-                        i++;
-                      }
+                      write_str_to_input_wh(&search, general_buffer);
                       continue;
                     }
-                    choice = -1;
+                    choice = NONE;
                     goto exit_loop;
                     }
                   case SEARCH:
@@ -335,13 +336,7 @@ this_is_the_start:;
                     char *e = strerror(errno);
                     memset(general_buffer, 0, sizeof(general_buffer));
                     snprintf(general_buffer, PATH_MAX, "failed to complete action: %s", e);
-                    size_t len = strlen(general_buffer);
-                    size_t i = 0;
-                    while(i < len){
-                      int rc = write_to_input_wh(&search, general_buffer[i]);
-                      search.curs.x += rc;
-                      i++;
-                    }
+                    write_str_to_input_wh(&search, general_buffer);
                   }
                   free(sels_rp);
                   if(rc != -1) goto exit_loop; else continue;
@@ -357,13 +352,7 @@ this_is_the_start:;
                   wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
                   memset(general_buffer, 0, sizeof(general_buffer));
                   snprintf(general_buffer, PATH_MAX, "%s/", target);
-                  size_t len = strlen(general_buffer);
-                  size_t i = 0;
-                  while(i < len){
-                    int rc = write_to_input_wh(&search, general_buffer[i]);
-                    search.curs.x += rc;
-                    i++;
-                  }
+                  write_str_to_input_wh(&search, general_buffer);
                   action_argc = 1;
                 }else{
                   goto _write;
@@ -377,13 +366,7 @@ this_is_the_start:;
                   wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
                   memset(general_buffer, 0, sizeof(general_buffer));
                   snprintf(general_buffer, PATH_MAX, "%s/", target);
-                  size_t len = strlen(general_buffer);
-                  size_t i = 0;
-                  while(i < len){
-                    int rc = write_to_input_wh(&search, general_buffer[i]);
-                    search.curs.x += rc;
-                    i++;
-                  }
+                  write_str_to_input_wh(&search, general_buffer);
                   action_argc = 1;
                 }else{
                   goto _write;
@@ -397,13 +380,7 @@ this_is_the_start:;
                   wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
                   memset(general_buffer, 0, sizeof(general_buffer));
                   realpath(sels, general_buffer);
-                  size_t len = strlen(general_buffer);
-                  size_t i = 0;
-                  while(i < len){
-                    int rc = write_to_input_wh(&search, general_buffer[i]);
-                    search.curs.x += rc;
-                    i++;
-                  }
+                  write_str_to_input_wh(&search, general_buffer);
                   action_argv[0] =  general_buffer;
                   //Set action_argv[1] to input later, causing may make the pointer change
                   action_argc = 2;
@@ -452,14 +429,14 @@ _write:
 
   }
 exit_loop:
-  if(choice != -1){
+  if(choice != NONE){
 
     update_cache(cachefile, target, choice);
     char dir[PATH_MAX] = {0};
     memset(target, 0, sizeof(target));
-    if(choice == -2){ //Special case to go to home;
+    if(choice == HOME){ //Special case to go to home;
       strcpy(target, getenv("HOME"));
-    }else if(choice == -3){ //Special case to go to original dir;
+    }else if(choice == START){ //Special case to go to original dir;
       strcpy(target, starting_dir);
     }else{
       wcstombs(dir, (top.data.selection.entries[choice])+extra, PATH_MAX);
@@ -676,6 +653,13 @@ clear_input_wh(windowhandle *wh){
   wh->data.input.cin = 0;
 }
 void
-write_str_to_input_wh(windowhandle *wh){
+write_str_to_input_wh(windowhandle *wh, const char *str){
+  size_t len = strlen(str);
+  size_t i = 0;
+  while(i < len){
+    int rc = write_to_input_wh(wh, str[i]);
+    wh->curs.x += rc;
+    i++;
+  }
 
 }

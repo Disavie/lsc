@@ -8,6 +8,8 @@
 #define action_nav_back  'h'
 #define action_nav_forw  'l'
 #define action_quit      'q'
+#define action_start     '-'
+#define action_home      '~'
 
 
 #endif
