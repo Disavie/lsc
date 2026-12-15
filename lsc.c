@@ -10,10 +10,10 @@
 #include <wchar.h>
 #define OUTFILE "/tmp/lsc.out"
 #define CTRL_U 0x15
-#define BS 0x08
-#define DEL 0x7F
+#define KEY_DEL 0x7F
 
-int match_selection_to_buf(const wchar_t *buf, const selection_wh_data *data);
+int match_selection_to_search(const wchar_t *srch, const selection_wh_data *data);
+void change_selection(windowhandle *wh, const int index);
 
 /*
  *  extra added so I can format it as:
@@ -93,8 +93,8 @@ main(int argc, char **argv){
     switch(ch){
       case 'q': 
       case CTRL_C: goto exit_loop;
-      case CTRL_D: top.curs.y-=LINES/2; break;
-      case CTRL_U: top.curs.y+=LINES/2; break;
+      case CTRL_D: top.curs.y+=LINES/2; break;
+      case CTRL_U: top.curs.y-=LINES/2; break;
       case 'h': top.curs.x--; break;
       case 'l': top.curs.x++; break;
       case 'j': top.curs.y++; break;
@@ -105,8 +105,7 @@ main(int argc, char **argv){
                 }
                 search.curs.x = 0;
                 break;
-      case BS:
-      case DEL:
+      case KEY_DEL:
                 {
                 int c = delete_to_input_wh(&search);
                 search.curs.x -= c;
@@ -120,6 +119,12 @@ main(int argc, char **argv){
                 {
                   int i = write_to_input_wh(&search, ch);
                   search.curs.x += i;
+                  wchar_t tmp[PATH_MAX];
+                  mbstowcs(tmp, search.data.input.input, PATH_MAX);
+                  i = match_selection_to_search(tmp, &top.data.selection);
+                  if(i != -1){
+                    change_selection(&top, i);
+                  }
                 }
     }
 
@@ -146,16 +151,31 @@ exit_loop:
 }
 
 
+void
+change_selection(windowhandle *wh, const int index){
+  int my, mx;
+  get_inside_size(wh, &my, &mx);
+  int *rin = &wh->data.selection.rin;
+  if(index > *rin + my){
+    while(*rin + my < index)
+      (*rin)++;
+  }else if(index < *rin){
+    while(*rin > index)
+      (*rin)--;
+  }
+  wh->curs.y =  index + get_border_offset(wh) - *rin;
+}
+
 /* Will make this better later im too lazy right now*/
 int
-match_selection_to_buf(const wchar_t *buf, const selection_wh_data *data){
+match_selection_to_search(const wchar_t *srch, const selection_wh_data *data){
   size_t best_match_idx = 0;
   size_t best_match_len = 0;
   size_t i = 0;
-  while(best_match_idx < data->entries_count){
+  while(i < data->entries_count){
     char s[PATH_MAX];
-      fwprintf(stderr, L"%ls %p\n", data->entries[i], wcsstr(data->entries[i], buf));
-    if(wcsstr(data->entries[i], buf) != NULL){
+      fwprintf(stderr, L"%ls %p\n", data->entries[i], wcsstr(data->entries[i], srch));
+    if(wcsstr(data->entries[i], srch) != NULL){
       fwprintf(stderr, L"returning %ld\n", i);
       return i;
     }
