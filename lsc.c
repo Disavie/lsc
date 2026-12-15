@@ -11,16 +11,17 @@
 #include <wchar.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/param.h>
 
 #include <nchelper.h>
 #include <mutil.h>
 #include "lsc.h"
 #define OUTFILE "/tmp/lsc.out"
+#define CACHEFILE "/.cache/lsc_startat"
 #define KEY_DEL 0x7F
 #define NOFOLLOW          UINT32_C(1)
 #define REVERSE           UINT32_C(1) << 1 //Nop
 #define DT_DIR		4
-static size_t extra;
 
 typedef struct{
   wchar_t *ws;
@@ -63,16 +64,28 @@ static void mkdir_sel(void);
 static void select_sel(void);  
 static void nav_back_sel(void);
 static void nav_forw_sel(void);
+static int retrieve_last_idx_from_cache(FILE *fd, const char *target);
+int update_cache(const char *cachefile, const char *target, int idx);
 /*
  *  extra added so I can format it as:
  *  (d)  directory_entry
  *       file
  *       ...
  */
+static size_t extra;
+static const char *home;
+static char cachefile[PATH_MAX];
+static inline void clear_cachefile(void ){
+  FILE *fd = fopen(cachefile, "w");
+  fclose(fd);
+}
 
 int
 main(int argc, char **argv){
   setlocale(LC_ALL, "");
+  home = getenv("HOME");
+  snprintf(cachefile, PATH_MAX, "%s" CACHEFILE, home);
+  clear_cachefile();
   const char *opts = "natr";
   int opt;
   int flags = 0;
@@ -172,6 +185,16 @@ this_is_the_start:;
   wchar_t wtarget[PATH_MAX]; 
   mbstowcs(wtarget, target, PATH_MAX);
   top.title = wtarget;
+  FILE *fd = fopen(cachefile, "a+");
+  if(fd == NULL){
+    perror("fopen");
+    exit(1);
+  }
+  int idx = retrieve_last_idx_from_cache(fd,target);
+  fwprintf(stderr, L"CACHE RETRIEVAL %s:%d\n", target, idx);
+  fclose(fd);
+  if(idx != -1)
+    change_selection(&top, idx);
   top.updater(&top);
 
 
@@ -310,11 +333,15 @@ _write:
 exit_loop:
 
   if(choice != -1){
+    update_cache(cachefile, target, choice);
+
     char dir[PATH_MAX] = {0};
     wcstombs(dir, (top.data.selection.entries[choice])+extra, PATH_MAX);
     realpath(dir, dir);
     memset(target, 0, sizeof(target));
     strcpy(target, dir);
+
+
   }
 
   for(size_t i = 0; i < list_size; i++)
@@ -426,5 +453,64 @@ static void rename_sel(void){}
 static void create_sel(void){}  
 static void mkdir_sel(void){}   
 static void select_sel(void){}  
-static void nav_back_sel(void){}
-static void nav_forw_sel(void){}
+int
+retrieve_last_idx_from_cache(FILE *fd, const char *target){
+  char line[PATH_MAX] = {0};
+  while(fgets(line, sizeof(line), fd) != NULL){
+    //Dont include trailing /
+    char *end = strrchr(line, '/');
+    size_t maxlen = MAX((end - line), strlen(target));
+    if(strncmp(line, target, maxlen) == 0){
+        return atoi(strrchr(line, '/') + 1);;
+    }
+  }
+  return -1;
+} 
+int
+update_cache(const char *cachefile, const char *target, int idx){
+  char tmpfile[PATH_MAX];
+  if(snprintf(tmpfile, sizeof tmpfile, "%s.tmp", cachefile) >= (int)sizeof tmpfile)
+    return -1;
+
+  FILE *in  = fopen(cachefile, "r");
+  FILE *out = fopen(tmpfile, "w");
+  if(out == NULL){
+    if(in) fclose(in);
+    return -1;
+  }
+
+  size_t tlen = strlen(target);
+  char *line = NULL;
+  size_t cap = 0;
+  ssize_t len;
+  int written = 0;
+
+  if(in){
+    while((len = getline(&line, &cap, in)) != -1){
+      char *slash = strrchr(line, '/');
+      int match = slash != NULL
+               && (size_t)(slash - line) == tlen
+               && strncmp(line, target, tlen) == 0;
+
+      if(!match){
+        fputs(line, out);
+        if(len > 0 && line[len - 1] != '\n')
+          fputc('\n', out);
+      }else if(!written){
+        fprintf(out, "%s/%d\n", target, idx);
+        written = 1;
+      }
+    }
+    free(line);
+    fclose(in);
+  }
+
+  if(!written)
+    fprintf(out, "%s/%d\n", target, idx);
+
+  if(fclose(out) != 0){
+    remove(tmpfile);
+    return -1;
+  }
+  return rename(tmpfile, cachefile);
+}
