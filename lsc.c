@@ -1,3 +1,4 @@
+#define _XOPEN_SOURCE 700
 #include <linux/limits.h>
 #include <locale.h>
 #include <nchelper.h>
@@ -11,6 +12,9 @@
 #define OUTFILE "/tmp/lsc.out"
 #define CTRL_U 0x15
 #define KEY_DEL 0x7F
+#define LOOP UINT32_C(1)
+#define DT_DIR		4
+
 
 int match_selection_to_search(const wchar_t *srch, const selection_wh_data *data);
 void change_selection(windowhandle *wh, const int index);
@@ -27,16 +31,32 @@ int
 main(int argc, char **argv){
   int r = EXIT_FAILURE;
   setlocale(LC_ALL, "");
-  const char *opts = "";
+  const char *opts = "l";
   int opt;
+  int flags = 0;
   /* Todo: opts */
 
+  while((opt = getopt(argc, argv, opts)) != -1){
+    switch(opt){
+      case 'l':
+        flags |= LOOP;
+        break;
+      default:
+        exit(EXIT_FAILURE);
+    }
+  }
+
+  //fwprintf(stderr, L"optind %ld argc %ld\n", optind, argc);
   char target[PATH_MAX] = {0};
-  if(argc > 1){
-    realpath(argv[1], target);
+  if(optind < argc){
+    realpath(argv[argc - 1], target);
   }else{
     strcpy(target, getenv("PWD"));
   }
+  char *starting_dir = strdup(target);
+
+this_is_the_start:;
+  chdir(target);
   DIR *target_d = opendir(target);
   struct dirent *ent;
 #define LIST_MAX 512 // psycho is you have more than this many files in a directory
@@ -52,8 +72,6 @@ main(int argc, char **argv){
       wcscpy(went, L"     ");
     }
     mbstowcs(went + extra, ent->d_name, NAME_MAX - extra);
-
-
 
     list[list_size] = calloc(wcslen(went) + 1, sizeof(wchar_t));
     memcpy(list[list_size], went, (sizeof(wchar_t) * wcslen(went)) + 1);
@@ -87,6 +105,7 @@ main(int argc, char **argv){
 
 
   int choice = -1;
+  int force_quit = 0;
   windowhandle *active = &top;
 
 
@@ -100,8 +119,10 @@ main(int argc, char **argv){
     int ch = getch();
 
     switch(ch){
+      case CTRL_C: 
+        force_quit = 1;
       case 'q': 
-      case CTRL_C: goto exit_loop;
+        goto exit_loop;
       case CTRL_D: top.curs.y+=LINES/2; break;
       case CTRL_U: top.curs.y-=LINES/2; break;
       case 'j': if(active == &top) { top.curs.y++;} break; 
@@ -149,7 +170,6 @@ main(int argc, char **argv){
 
   }
 exit_loop:
-  endwin();
   if(choice != -1){
     r = EXIT_SUCCESS;
     char dir[PATH_MAX];
@@ -157,7 +177,10 @@ exit_loop:
     realpath(dir, dir);
     memset(target, 0, sizeof(target));
     strcpy(target, dir);
+    if(flags & LOOP)
+      goto this_is_the_start;
   }
+  endwin();
   for(size_t i = 0; i < list_size; i++)
     free(list[i]);
 
@@ -166,6 +189,10 @@ exit_loop:
   fclose(f);
   delete_wh(&search);
   delete_wh(&top);
+  if(!force_quit && strcmp(starting_dir, target) == 0){
+    r = EXIT_SUCCESS;
+  }
+  free(starting_dir);
 
   return r;
 }
