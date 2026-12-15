@@ -36,6 +36,8 @@ typedef enum{
   NAV,
   SEARCH,
   ACTION,
+  MSG,
+  ERR_MSG,
 }mode_e;
 
 enum{
@@ -65,6 +67,10 @@ static int _rename(int n, char **argv);
 static int _mkdir(int n, char **argv);
 static int _create(int n, char **argv);
 
+//Pull these into nchelper
+void clear_input_wh(windowhandle *wh);
+void write_str_to_input_wh(windowhandle *wh);
+
 
 /*
  *  extra added so I can format it as:
@@ -76,17 +82,12 @@ static size_t extra;
 static const char *home;
 static char cachefile[PATH_MAX];
 static char general_buffer[PATH_MAX];
-static inline void clear_cachefile(void ){
-  FILE *fd = fopen(cachefile, "w");
-  fclose(fd);
-}
 
 int
 main(int argc, char **argv){
   setlocale(LC_ALL, "");
   home = getenv("HOME");
   snprintf(cachefile, PATH_MAX, "%s" CACHEFILE, home);
-  clear_cachefile();
   const char *opts = "natr";
   int opt;
   int flags = 0;
@@ -208,7 +209,6 @@ this_is_the_start:;
 
   int choice = -1;
   int quit = NOP;
-  windowhandle *active = &top; 
   mode_e mode = NAV;
   int (*action)(int , char **) = NULL;
   char *action_argv[8] = {0};
@@ -219,11 +219,15 @@ this_is_the_start:;
   while(1){
     top.updater(&top);
     search.updater(&search);
-    if(active == &search && strlen(search.data.input.input) == 0)
+    if(mode == SEARCH  && strlen(search.data.input.input) == 0)
       search.data.input.default_text = "<esc>";
     if(mode != NAV) wh_focus(&search);
     doupdate();
     int ch = getch();
+    if(mode == ERR_MSG){
+      clear_input_wh(&search);
+      mode = NAV;
+    }
 
     switch(ch){
       case CTRL_C: 
@@ -251,11 +255,8 @@ this_is_the_start:;
 
       case KEY_ESCAPE: 
                 mode = NAV;
-                while(search.data.input.input[0] != 0){
-                  int rc = delete_to_input_wh(&search);
-                }
+                clear_input_wh(&search);
                 search.data.input.default_text = "/ or ?";
-                search.curs.x = 0;
                 break;
       case KEY_DEL:
                 {
@@ -284,14 +285,26 @@ this_is_the_start:;
                       action_argv[0] = search.data.input.input;
                     int rc = action(action_argc, action_argv);
                     if(rc == -1){
+                      mode = ERR_MSG;
+                      clear_input_wh(&search);
                       char *e = strerror(errno);
-                      fprintf(stderr, "couldnt rename \n%s to\n %s\n\t %s \n", action_argv[0], action_argv[1], e);
+                      memset(general_buffer, 0, sizeof(general_buffer));
+                      snprintf(general_buffer, PATH_MAX, "failed to complete action: %s", e);
+                      size_t len = strlen(general_buffer);
+                      size_t i = 0;
+                      while(i < len){
+                        int rc = write_to_input_wh(&search, general_buffer[i]);
+                        search.curs.x += rc;
+                        i++;
+                      }
+                      continue;
                     }
                     choice = -1;
                     goto exit_loop;
                     }
                   case SEARCH:
                     ;
+                  default:;
                 }
                 break;
       case action_delete:
@@ -610,5 +623,22 @@ _mkdir(int n, char **argv){
 int
 _create(int n, char **argv){
   assert(n == 1);
-  return fclose(fopen(argv[0], "w"));
+  FILE *fd = fopen(argv[0], "w");
+  if(fd == NULL){
+    return -1;
+  }
+  return fclose(fd);
+}
+void
+clear_input_wh(windowhandle *wh){
+
+  while(wh->data.input.input[0] != 0){
+    int rc = delete_to_input_wh(wh);
+  }
+  wh->curs.x = get_border_offset(wh);
+  wh->data.input.cin = 0;
+}
+void
+write_str_to_input_wh(windowhandle *wh){
+
 }
