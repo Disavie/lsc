@@ -11,6 +11,7 @@
 #include <wchar.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include "lsc.h"
 #define OUTFILE "/tmp/lsc.out"
 #define CTRL_U 0x15
 #define KEY_DEL 0x7F
@@ -25,6 +26,19 @@ typedef struct{
 }entry_info_t;
 
 
+typedef enum{
+  NAV,
+  SEARCH,
+  ACTION,
+}mode_e;
+
+enum{
+  NOP = 0,
+  QUIT,
+  FORCE_QUIT,
+};
+
+
 int match_selection_to_search(const wchar_t *srch, const selection_wh_data *data);
 size_t sum_wcs(const wchar_t *ws, size_t n);
 void change_selection(windowhandle *wh, const int index);
@@ -36,7 +50,13 @@ static int s_alphabetical(const void *a, const void *b);
 static int s_time(const void *a, const void *b);
 static void stat_dirent(const struct dirent *restrict d, struct stat *restrict s);
 wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
-
+static void delete_sel(void); 
+static void rename_sel(void);  
+static void create_sel(void);  
+static void mkdir_sel(void);   
+static void select_sel(void);  
+static void nav_back_sel(void);
+static void nav_forw_sel(void);
 /*
  *  extra added so I can format it as:
  *  (d)  directory_entry
@@ -46,18 +66,17 @@ wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
 
 int
 main(int argc, char **argv){
-  int r = EXIT_FAILURE;
   setlocale(LC_ALL, "");
-  const char *opts = "latr";
+  const char *opts = "natr";
   int opt;
-  int flags = 0;
+  int flags = LOOP;
   int (*sortmethod)(const void *, const void *) = s_alphabetical;
   /* Todo: opts */
 
   while((opt = getopt(argc, argv, opts)) != -1){
     switch(opt){
-      case 'l':
-        flags |= LOOP;
+      case 'n':
+        flags &= ~LOOP;
         break;
       case 'r':
         flags |= REVERSE;
@@ -76,11 +95,10 @@ main(int argc, char **argv){
   //fwprintf(stderr, L"optind %ld argc %ld\n", optind, argc);
   char target[PATH_MAX] = {0};
   if(optind < argc){
-    realpath(argv[argc - 1], target);
+    realpath(argv[optind], target);
   }else{
     strcpy(target, getenv("PWD"));
   }
-  char *starting_dir = strdup(target);
 
 this_is_the_start:;
   chdir(target);
@@ -130,7 +148,7 @@ this_is_the_start:;
   top.data.selection.entries = wcslist;
   top.data.selection.entries_count = list_size;
   top.title = L"";
-  wchar_t wtarget[strlen(target) * sizeof(wchar_t)]; 
+  wchar_t wtarget[PATH_MAX]; 
   mbstowcs(wtarget, target, PATH_MAX);
   top.title = wtarget;
   top.updater(&top);
@@ -145,8 +163,9 @@ this_is_the_start:;
 
 
   int choice = -1;
-  int force_quit = 0;
+  int quit = NOP;
   windowhandle *active = &top; 
+  mode_e mode = NAV;
 
 
   while(1){
@@ -160,30 +179,25 @@ this_is_the_start:;
 
     switch(ch){
       case CTRL_C: 
-        force_quit = 1;
-      case 'q': 
-        goto exit_loop;
+        quit = FORCE_QUIT; goto exit_loop;
+      case action_quit: 
+        if(mode == NAV){ quit = QUIT; goto exit_loop;}
+        else goto _write;
       case CTRL_D: top.curs.y+=LINES/2; break;
       case CTRL_U: top.curs.y-=LINES/2; break;
       case 'j':
-                   if(active == &top) {
-                     top.curs.y++;
-                     break;
-                   }else{
-                     goto _write;
-                   }
+                   if(mode == NAV) { top.curs.y++; break;
+                   }else goto _write;
+                   
       case 'k': 
-                   if(active == &top) {
-                     top.curs.y--;
-                     break;
-                   }else{
-                     goto _write;
-
-                   }
+                   if(mode == NAV) { top.curs.y--; break;
+                   }else goto _write;
+                   
       case '?':
-      case '/': active = &search; break;
+      case '/': mode = SEARCH; break;
+
       case KEY_ESCAPE: 
-                active = &top;
+                mode = NAV;
                 while(search.data.input.input[0] != 0){
                   int rc = delete_to_input_wh(&search);
                 }
@@ -197,19 +211,60 @@ this_is_the_start:;
                 wchar_t tmp[PATH_MAX];
                 mbstowcs(tmp, search.data.input.input, PATH_MAX);
                 i = match_selection_to_search(tmp, &top.data.selection);
-                if(i != -1){
+                if(i != -1)
                   change_selection(&top, i);
-                }
                 }
                 break;
       case KEY_ENTER:
                 choice = top.data.selection.selection;
                 goto exit_loop;
                 break;
+      case action_delete:
+                if(mode == NAV){
+                  delete_sel(); 
+                }else{
+                  goto _write;
+                }
+                break;
+      case action_create:
+                if(mode == NAV){
+                  rename_sel();
+                }else{
+                  goto _write;
+                }
+                break;
+      case action_mkdir:
+                if(mode == NAV){
+                  mkdir_sel();
+                }else{
+                  goto _write;
+                }
+                break;
+      case action_rename:
+                if(mode == NAV){
+                  rename_sel();
+                }else{
+                  goto _write;
+                }
+                break;
+      case action_nav_back:
+                if(mode == NAV){
+                  nav_back_sel();
+                }else{
+                  goto _write;
+                }
+                break;
+      case action_nav_forw:
+                if(mode == NAV){
+                  nav_forw_sel();
+                }else{
+                  goto _write;
+                }
+                break;
       default:
                 {
 _write:
-                  if(active == &search){
+                  if(mode == SEARCH){
                     int i = write_to_input_wh(&search, ch);
                     search.curs.x += i;
                     wchar_t tmp[PATH_MAX];
@@ -226,33 +281,31 @@ _write:
 exit_loop:
 
   if(choice != -1){
-    r = EXIT_SUCCESS;
-    char dir[PATH_MAX];
+    char dir[PATH_MAX] = {0};
     wcstombs(dir, (top.data.selection.entries[choice])+extra, PATH_MAX);
     realpath(dir, dir);
     memset(target, 0, sizeof(target));
     strcpy(target, dir);
-    for(size_t i = 0; i < list_size; i++)
-      free(wcslist[i]);
-    free(wcslist);
-    if(flags & LOOP)
-      goto this_is_the_start;
   }
-  endwin();
+
   for(size_t i = 0; i < list_size; i++)
     free(wcslist[i]);
   free(wcslist);
+  delete_wh(&search);
+  delete_wh(&top);
+  if(!quit)
+    goto this_is_the_start;
+
   FILE * f = fopen(OUTFILE, "w");
   fprintf(f, "%s",target);
   fclose(f);
-  delete_wh(&search);
-  delete_wh(&top);
-  if(!force_quit && strcmp(starting_dir, target) == 0){
-    r = EXIT_SUCCESS;
-  }
-  free(starting_dir);
 
-  return r;
+  endwin();
+  if(quit == FORCE_QUIT){
+    return EXIT_FAILURE;
+  }
+
+  return EXIT_SUCCESS;
 }
 
 
@@ -330,3 +383,10 @@ ei_list_to_wcsl(const entry_info_t * entries, const size_t n){
 
   return list;
 }
+static void delete_sel(void){} 
+static void rename_sel(void){}  
+static void create_sel(void){}  
+static void mkdir_sel(void){}   
+static void select_sel(void){}  
+static void nav_back_sel(void){}
+static void nav_forw_sel(void){}

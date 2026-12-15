@@ -1,0 +1,13 @@
+#ifndef LSC_H
+#define LSC_H
+#define action_delete    'd'
+#define action_rename    'r'
+#define action_create    '%'
+#define action_mkdir     'D'
+#define action_select    ' '
+#define action_nav_back  'h'
+#define action_nav_forw  'l'
+#define action_quit      'q'
+
+
+#endif

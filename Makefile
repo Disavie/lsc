@@ -1,7 +1,7 @@
 INSTALL_TO = ${HOME}/.local/bin/
 CLINK = -lnchelper -lncursesw
 CFLAGS = --std=c99
-#CFLAGS = --std=c99 -lasan -fsanitize=address
+CFLAGS = --std=c99 -lasan -fsanitize=address
 
 .PHONY: install _lsc clean
 
