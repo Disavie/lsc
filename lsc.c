@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/param.h>
+#include <errno.h>
 
 #include <nchelper.h>
 #include <mutil.h>
@@ -191,7 +192,6 @@ this_is_the_start:;
     exit(1);
   }
   int idx = retrieve_last_idx_from_cache(fd,target);
-  fwprintf(stderr, L"CACHE RETRIEVAL %s:%d\n", target, idx);
   fclose(fd);
   if(idx != -1)
     change_selection(&top, idx);
@@ -210,6 +210,7 @@ this_is_the_start:;
   int quit = NOP;
   windowhandle *active = &top; 
   mode_e mode = NAV;
+  int (*action)(const char *old, const char *new) = NULL;
 
 
   while(1){
@@ -237,7 +238,13 @@ this_is_the_start:;
                    if(mode == NAV) { top.curs.y--; break;
                    }else goto _write;
       case '?':
-      case '/': mode = SEARCH; break;
+      case '/': 
+                   if(mode == NAV){
+                     mode = SEARCH;
+                     break;
+                   } else{
+                     goto _write;
+                   }
 
       case KEY_ESCAPE: 
                 mode = NAV;
@@ -259,9 +266,29 @@ this_is_the_start:;
                 }
                 break;
       case KEY_ENTER:
-                if(list[top.data.selection.selection].type == DT_DIR){
-                  choice = top.data.selection.selection;
-                  goto exit_loop;
+                choice = top.data.selection.selection;
+                switch(mode){
+                  case NAV:
+                    if(list[top.data.selection.selection].type == DT_DIR){
+                      goto exit_loop;
+                    }
+                    break;
+                  case ACTION:
+                    {
+                    char existing[PATH_MAX];
+                    wcstombs(existing, top.data.selection.entries[choice] + extra, PATH_MAX);
+                    char *existing_rp = realpath(existing, NULL);
+                    int rc = action(existing_rp, search.data.input.input);
+                    if(rc == -1){
+                      char *e = strerror(errno);
+                      fprintf(stderr, "couldnt rename \n%s to\n %s\n\t %s \n", existing_rp, search.data.input.input, e);
+                    }
+                    free(existing_rp);
+                    choice = -1;
+                    goto exit_loop;
+                    }
+                  case SEARCH:
+                    ;
                 }
                 break;
       case action_delete:
@@ -287,7 +314,19 @@ this_is_the_start:;
                 break;
       case action_rename:
                 if(mode == NAV){
-                  rename_sel();
+                  mode = ACTION;
+                  action = rename;
+                  char sels[PATH_MAX];
+                  wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
+                  char *sels_rp = realpath(sels, NULL);
+                  size_t len = strlen(sels_rp);
+                  size_t i = 0;
+                  while(i < len){
+                    int rc = write_to_input_wh(&search, sels_rp[i]);
+                    search.curs.x += rc;
+                    i++;
+                  }
+                  free(sels_rp);
                 }else{
                   goto _write;
                 }
@@ -314,11 +353,11 @@ this_is_the_start:;
                 }
                 break;
       default:
-                {
 _write:
+                {
+                  int i = write_to_input_wh(&search, ch);
+                  search.curs.x += i;
                   if(mode == SEARCH){
-                    int i = write_to_input_wh(&search, ch);
-                    search.curs.x += i;
                     wchar_t tmp[PATH_MAX];
                     mbstowcs(tmp, search.data.input.input, PATH_MAX);
                     i = match_selection_to_search(tmp, &top.data.selection);
@@ -331,8 +370,8 @@ _write:
 
   }
 exit_loop:
-
   if(choice != -1){
+
     update_cache(cachefile, target, choice);
 
     char dir[PATH_MAX] = {0};
