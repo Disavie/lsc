@@ -1,5 +1,5 @@
 INSTALL_TO = ${HOME}/.local/bin/
-CLINK = -lnchelper -lncursesw
+CLINK = -lnchelper -lncursesw -lmutil
 CFLAGS = --std=c99
 CFLAGS = --std=c99 -lasan -fsanitize=address
 

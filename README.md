@@ -23,4 +23,4 @@
 # Options
 - -t Sort by time
 - -a Sort alphabetically (default)
-- -n Run once
+- -n No follow

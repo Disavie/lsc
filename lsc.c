@@ -1,7 +1,7 @@
 #define _XOPEN_SOURCE 700
+#include <stdint.h>
 #include <linux/limits.h>
 #include <locale.h>
-#include <nchelper.h>
 #include <ncurses.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,11 +11,13 @@
 #include <wchar.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+
+#include <nchelper.h>
+#include <mutil.h>
 #include "lsc.h"
 #define OUTFILE "/tmp/lsc.out"
-#define CTRL_U 0x15
 #define KEY_DEL 0x7F
-#define LOOP              UINT32_C(1)
+#define NOFOLLOW          UINT32_C(1)
 #define REVERSE           UINT32_C(1) << 1 //Nop
 #define DT_DIR		4
 static size_t extra;
@@ -23,6 +25,8 @@ static size_t extra;
 typedef struct{
   wchar_t *ws;
   long time;
+  uint32_t mode;
+  uint32_t type;
 }entry_info_t;
 
 
@@ -47,9 +51,11 @@ void print_total(void *s){
 }
 /* To Do: add more sort methods */
 static int s_alphabetical(const void *a, const void *b);
+static int s_type(const void *a, const void *b);
 static int s_time(const void *a, const void *b);
 static void stat_dirent(const struct dirent *restrict d, struct stat *restrict s);
 wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
+static void bits_to_perms(char *bitstr, size_t n);
 static void delete_sel(void); 
 static void rename_sel(void);  
 static void create_sel(void);  
@@ -69,14 +75,14 @@ main(int argc, char **argv){
   setlocale(LC_ALL, "");
   const char *opts = "natr";
   int opt;
-  int flags = LOOP;
-  int (*sortmethod)(const void *, const void *) = s_alphabetical;
+  int flags = 0;
+  int (*sortmethod)(const void *, const void *) = s_time;
   /* Todo: opts */
 
   while((opt = getopt(argc, argv, opts)) != -1){
     switch(opt){
       case 'n':
-        flags &= ~LOOP;
+        flags &= ~NOFOLLOW;
         break;
       case 'r':
         flags |= REVERSE;
@@ -99,6 +105,7 @@ main(int argc, char **argv){
   }else{
     strcpy(target, getenv("PWD"));
   }
+  char *starting_dir = strdup(target);
 
 this_is_the_start:;
   chdir(target);
@@ -109,25 +116,39 @@ this_is_the_start:;
   
   entry_info_t list[LIST_MAX];
   size_t list_size = 0;
-  extra = wcslen(L"(d)  ");
+  extra = wcslen(L"(d) rwxrwxrwx\t");
+  size_t directories_count = 0;
 
   while((ent = readdir(target_d)) != NULL && list_size < LIST_MAX){
     wchar_t went[NAME_MAX] = {0};
     if(ent->d_type == DT_DIR){
-      wcscpy(went, L"(d)  ");
-    }else{
-      wcscpy(went, L"     ");
+      directories_count++;
     }
-    mbstowcs(went + extra, ent->d_name, NAME_MAX - extra);
 
-    list[list_size].ws = calloc(wcslen(went) + 1, sizeof(wchar_t));
-    memcpy(list[list_size].ws, went, (sizeof(wchar_t) * wcslen(went)) + 1);
     struct stat s;
     stat_dirent(ent, &s);
+      char bitstr[32] = {0};
+      int written = m_bits2(s.st_mode, bitstr, 9);
+      bits_to_perms(bitstr, 9);
+      swprintf(went, NAME_MAX, L"%s %s\t",
+          ent->d_type == DT_DIR ? "(d)" : "   ",
+          bitstr
+          );
+    mbstowcs(went + extra, ent->d_name, NAME_MAX - extra);
+    list[list_size].ws = calloc(wcslen(went) + 1, sizeof(wchar_t));
+    memcpy(list[list_size].ws, went, (sizeof(wchar_t) * wcslen(went)) + 1);
     list[list_size].time = s.st_atim.tv_sec;
+    list[list_size].mode = s.st_mode;
+    list[list_size].type = ent->d_type;
     list_size++;
   }
-  qsort(list, list_size, sizeof(*list), sortmethod);
+  //Bring . and .. to the top
+  qsort(list, list_size, sizeof(*list), s_alphabetical);
+  //Bring directories to the top
+  qsort(list, list_size, sizeof(*list), s_type);
+
+  qsort(list, directories_count, sizeof(*list), sortmethod);
+  qsort(list + directories_count, list_size - directories_count, sizeof(*list), sortmethod);
 
   wchar_t **wcslist = ei_list_to_wcsl(list, list_size);
   closedir(target_d);
@@ -173,7 +194,7 @@ this_is_the_start:;
     search.updater(&search);
     if(active == &search && strlen(search.data.input.input) == 0)
       search.data.input.default_text = "<esc>";
-    wh_focus(active);
+    if(mode != NAV) wh_focus(&search);
     doupdate();
     int ch = getch();
 
@@ -181,18 +202,17 @@ this_is_the_start:;
       case CTRL_C: 
         quit = FORCE_QUIT; goto exit_loop;
       case action_quit: 
-        if(mode == NAV){ quit = QUIT; goto exit_loop;}
-        else goto _write;
+        if(mode == NAV){ quit = QUIT; goto exit_loop;
+        } else goto _write;
+        break;
       case CTRL_D: top.curs.y+=LINES/2; break;
       case CTRL_U: top.curs.y-=LINES/2; break;
       case 'j':
                    if(mode == NAV) { top.curs.y++; break;
                    }else goto _write;
-                   
       case 'k': 
                    if(mode == NAV) { top.curs.y--; break;
                    }else goto _write;
-                   
       case '?':
       case '/': mode = SEARCH; break;
 
@@ -297,14 +317,17 @@ exit_loop:
     goto this_is_the_start;
 
   FILE * f = fopen(OUTFILE, "w");
-  fprintf(f, "%s",target);
+  if((flags & NOFOLLOW) != 0){
+    fprintf(f, "%s",starting_dir);
+  }else{
+    fprintf(f, "%s",target);
+  }
+  free(starting_dir);
   fclose(f);
-
   endwin();
   if(quit == FORCE_QUIT){
     return EXIT_FAILURE;
   }
-
   return EXIT_SUCCESS;
 }
 
@@ -364,10 +387,19 @@ s_alphabetical(const void *a, const void *b){
   const wchar_t *wa = ((const entry_info_t *)a)->ws;
   const wchar_t *wb = ((const entry_info_t *)b)->ws;
 
-  size_t totala = sum_wcs(wa, wcslen(wa));
-  size_t totalb = sum_wcs(wb, wcslen(wb));
+  //Dont include info bits in the total
+  size_t totala = sum_wcs(wa + extra, wcslen(wa) - extra);
+  size_t totalb = sum_wcs(wb + extra, wcslen(wb) - extra);
 
   return (totala > totalb) - (totala < totalb);
+}
+int
+s_type(const void *a, const void *b){
+  const uint32_t wa = ((const entry_info_t *)a)->type;
+  const uint32_t wb = ((const entry_info_t *)b)->type;
+
+  return (wa > wb) - (wa < wb);
+
 }
 void
 stat_dirent(const struct dirent *restrict d, struct stat *restrict s){
@@ -382,6 +414,18 @@ ei_list_to_wcsl(const entry_info_t * entries, const size_t n){
     list[i] = entries[i].ws;
 
   return list;
+}
+static void bits_to_perms(char *bitstr, size_t n){
+  char replace = '-';
+  char unset   = '-';
+  for(size_t i = 0; i < n; i++){
+    switch(i%3){
+      case 0: replace = 'x'; break;
+      case 1: replace = 'w'; break;
+      case 2: replace = 'r'; break;
+    }
+    bitstr[i] = bitstr[i] == '1' ? replace : unset;
+  }
 }
 static void delete_sel(void){} 
 static void rename_sel(void){}  
