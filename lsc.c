@@ -420,9 +420,9 @@ static void bits_to_perms(char *bitstr, size_t n){
   char unset   = '-';
   for(size_t i = 0; i < n; i++){
     switch(i%3){
-      case 0: replace = 'x'; break;
+      case 0: replace = 'r'; break;
       case 1: replace = 'w'; break;
-      case 2: replace = 'r'; break;
+      case 2: replace = 'x'; break;
     }
     bitstr[i] = bitstr[i] == '1' ? replace : unset;
   }
