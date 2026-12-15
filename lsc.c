@@ -10,13 +10,22 @@
 #include <wchar.h>
 #define OUTFILE "/tmp/lsc.out"
 #define CTRL_U 0x15
+#define BS 0x08
+#define DEL 0x7F
 
+int match_selection_to_buf(const wchar_t *buf, const selection_wh_data *data);
 
+/*
+ *  extra added so I can format it as:
+ *  (d)  directory_entry
+ *       file
+ *       ...
+ */
+static size_t extra;
 
 int
 main(int argc, char **argv){
   setlocale(LC_ALL, "");
-
   const char *opts = "";
   int opt;
   /* Todo: opts */
@@ -32,14 +41,8 @@ main(int argc, char **argv){
 #define LIST_MAX 512 // psycho is you have more than this many files in a directory
   wchar_t *list[LIST_MAX];
   size_t list_size = 0;
+  extra = wcslen(L"(d)  ");
 
-  /*
-   *  extra added so I can format it as:
-   *  (d)  directory_entry
-   *       file
-   *       ...
-   */
-  size_t extra = wcslen(L"(d)  ");
   while((ent = readdir(target_d)) != NULL && list_size < LIST_MAX){
     wchar_t went[NAME_MAX] = {0};
     if(ent->d_type == DT_DIR){
@@ -64,19 +67,26 @@ main(int argc, char **argv){
 
   windowhandle top;
   init_wh(&top, WH_SELECTION);
-  top.win = create_window(0,  0, LINES, COLS);
+  top.win = create_window(0,  0, LINES-3, COLS);
   top.flags |=  NCH_SELECTION_WRAP ;
   top.border_type = BORDER_ON;
   top.data.selection.entries = list;
   top.data.selection.entries_count = list_size;
   top.updater(&top);
-  int choice = -1;
+  top.data.selection.entries = list;
 
-  char filter_buf[PATH_MAX];
-  size_t filter_buf_idx = 0;
+
+  windowhandle search;
+  init_wh(&search, WH_INPUT);
+  search.win = create_window(LINES-3,  0, 3, COLS);
+  search.border_type = BORDER_ON;
+
+
+  int choice = -1;
 
   while(1){
     top.updater(&top);
+    search.updater(&search);
     doupdate();
     int ch = getch();
 
@@ -89,10 +99,28 @@ main(int argc, char **argv){
       case 'l': top.curs.x++; break;
       case 'j': top.curs.y++; break;
       case 'k': top.curs.y--; break;
+      case KEY_ESCAPE: 
+                while(search.data.input.input[0] != 0){
+                  int rc = delete_to_input_wh(&search);
+                }
+                search.curs.x = 0;
+                break;
+      case BS:
+      case DEL:
+                {
+                int c = delete_to_input_wh(&search);
+                search.curs.x -= c;
+                }
+                break;
       case KEY_ENTER:
                 choice = top.data.selection.selection;
                 goto exit_loop;
                 break;
+      default:
+                {
+                  int i = write_to_input_wh(&search, ch);
+                  search.curs.x += i;
+                }
     }
 
   }
@@ -111,6 +139,27 @@ exit_loop:
   FILE * f = fopen(OUTFILE, "w");
   fprintf(f, "%s",target);
   fclose(f);
+  delete_wh(&search);
+  delete_wh(&top);
 
   return EXIT_SUCCESS;
+}
+
+
+/* Will make this better later im too lazy right now*/
+int
+match_selection_to_buf(const wchar_t *buf, const selection_wh_data *data){
+  size_t best_match_idx = 0;
+  size_t best_match_len = 0;
+  size_t i = 0;
+  while(best_match_idx < data->entries_count){
+    char s[PATH_MAX];
+      fwprintf(stderr, L"%ls %p\n", data->entries[i], wcsstr(data->entries[i], buf));
+    if(wcsstr(data->entries[i], buf) != NULL){
+      fwprintf(stderr, L"returning %ld\n", i);
+      return i;
+    }
+    i++;
+  }
+  return -1;
 }
