@@ -9,11 +9,19 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <wchar.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #define OUTFILE "/tmp/lsc.out"
 #define CTRL_U 0x15
 #define KEY_DEL 0x7F
-#define LOOP UINT32_C(1)
+#define LOOP              UINT32_C(1)
 #define DT_DIR		4
+static size_t extra;
+
+typedef struct{
+  wchar_t *ws;
+  long time;
+}entry_info_t;
 
 
 int match_selection_to_search(const wchar_t *srch, const selection_wh_data *data);
@@ -23,7 +31,10 @@ void print_total(void *s){
   fwprintf(stderr, L"%ls total: %ld\n", (wchar_t *)s, sum_wcs(s, wcslen((wchar_t *)s)));
 }
 /* To Do: add more sort methods */
-static int alphabetical(const void *a, const void *b);
+static int s_alphabetical(const void *a, const void *b);
+static int s_time(const void *a, const void *b);
+static void stat_dirent(const struct dirent *restrict d, struct stat *restrict s);
+wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
 
 /*
  *  extra added so I can format it as:
@@ -31,21 +42,27 @@ static int alphabetical(const void *a, const void *b);
  *       file
  *       ...
  */
-static size_t extra;
 
 int
 main(int argc, char **argv){
   int r = EXIT_FAILURE;
   setlocale(LC_ALL, "");
-  const char *opts = "l";
+  const char *opts = "lat";
   int opt;
   int flags = 0;
+  int (*sortmethod)(const void *, const void *) = s_alphabetical;
   /* Todo: opts */
 
   while((opt = getopt(argc, argv, opts)) != -1){
     switch(opt){
       case 'l':
         flags |= LOOP;
+        break;
+      case 'a':
+        sortmethod = s_alphabetical;
+        break;
+      case 't':
+        sortmethod = s_time;
         break;
       default:
         exit(EXIT_FAILURE);
@@ -66,7 +83,9 @@ this_is_the_start:;
   DIR *target_d = opendir(target);
   struct dirent *ent;
 #define LIST_MAX 512 // psycho is you have more than this many files in a directory
-  wchar_t *list[LIST_MAX];
+  
+  
+  entry_info_t list[LIST_MAX];
   size_t list_size = 0;
   extra = wcslen(L"(d)  ");
 
@@ -79,11 +98,19 @@ this_is_the_start:;
     }
     mbstowcs(went + extra, ent->d_name, NAME_MAX - extra);
 
-    list[list_size] = calloc(wcslen(went) + 1, sizeof(wchar_t));
-    memcpy(list[list_size], went, (sizeof(wchar_t) * wcslen(went)) + 1);
+    list[list_size].ws = calloc(wcslen(went) + 1, sizeof(wchar_t));
+    memcpy(list[list_size].ws, went, (sizeof(wchar_t) * wcslen(went)) + 1);
+    struct stat s;
+    stat_dirent(ent, &s);
+    list[list_size].time = s.st_atim.tv_sec;
     list_size++;
   }
-  qsort(list, list_size, sizeof(wchar_t *), alphabetical);
+  if(sortmethod == s_alphabetical)
+    qsort(list, list_size, sizeof(*list), sortmethod);
+  else if(sortmethod == s_time)
+    qsort(list, list_size, sizeof(*list), sortmethod);
+  wchar_t **wcslist = ei_list_to_wcsl(list, list_size);
+  closedir(target_d);
 
   initscr();
   noecho();
@@ -98,10 +125,9 @@ this_is_the_start:;
   top.win = create_window(0,  0, LINES-3, COLS);
   top.flags |=  NCH_SELECTION_WRAP ;
   top.border_type = BORDER_ON;
-  top.data.selection.entries = list;
+  top.data.selection.entries = wcslist;
   top.data.selection.entries_count = list_size;
   top.updater(&top);
-  top.data.selection.entries = list;
 
 
   windowhandle search;
@@ -204,7 +230,8 @@ exit_loop:
   }
   endwin();
   for(size_t i = 0; i < list_size; i++)
-    free(list[i]);
+    free(wcslist[i]);
+  free(wcslist);
 
   FILE * f = fopen(OUTFILE, "w");
   fprintf(f, "%s",target);
@@ -262,14 +289,34 @@ sum_wcs(const wchar_t *ws, size_t n){
     sum+=ws[i];
   return sum;
 }
+int
+s_time(const void *a, const void *b){
+  long ta = ((const entry_info_t *)a)->time;
+  long tb = ((const entry_info_t *)b)->time;
+
+  return (ta > tb) - (ta < tb);
+}
 
 int
-alphabetical(const void *a, const void *b){
-  const wchar_t *wa = *(const wchar_t **)a;
-  const wchar_t *wb = *(const wchar_t **)b;
+s_alphabetical(const void *a, const void *b){
+  const wchar_t *wa = ((const entry_info_t *)a)->ws;
+  const wchar_t *wb = ((const entry_info_t *)b)->ws;
 
   size_t totala = sum_wcs(wa, wcslen(wa));
   size_t totalb = sum_wcs(wb, wcslen(wb));
 
   return (totala > totalb) - (totala < totalb);
+}
+void
+stat_dirent(const struct dirent *restrict d, struct stat *restrict s){
+  if(stat(d->d_name, s) == -1){
+    perror("stat:");
+  }
+}
+wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n){
+  wchar_t **list = calloc(n, sizeof(wchar_t *));
+  for(size_t i = 0; i < n; i++)
+    list[i] = entries[i].ws;
+
+  return list;
 }
