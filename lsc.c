@@ -319,7 +319,7 @@ this_is_the_start:;
                     goto exit_loop;
                     }
                   case SEARCH:
-                    ;
+                    mode = NAV;
                   default:;
                 }
                 break;
@@ -328,9 +328,23 @@ this_is_the_start:;
                   char sels[PATH_MAX];
                   wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
                   char *sels_rp = realpath(sels, NULL);
-                  remove(sels_rp); 
+                  int rc = remove(sels_rp); 
+                  if(rc == -1){
+                    mode = ERR_MSG;
+                    clear_input_wh(&search);
+                    char *e = strerror(errno);
+                    memset(general_buffer, 0, sizeof(general_buffer));
+                    snprintf(general_buffer, PATH_MAX, "failed to complete action: %s", e);
+                    size_t len = strlen(general_buffer);
+                    size_t i = 0;
+                    while(i < len){
+                      int rc = write_to_input_wh(&search, general_buffer[i]);
+                      search.curs.x += rc;
+                      i++;
+                    }
+                  }
                   free(sels_rp);
-                  goto exit_loop;
+                  if(rc != -1) goto exit_loop; else continue;
                 }else{
                   goto _write;
                 }
