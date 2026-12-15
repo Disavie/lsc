@@ -145,8 +145,9 @@ this_is_the_start:;
   qsort(list, list_size, sizeof(*list), s_alphabetical);
   //Bring directories to the top
   qsort(list, list_size, sizeof(*list), s_type);
-
-  qsort(list, directories_count, sizeof(*list), sortmethod);
+  //Sort dirs by sortmethod, excluding . and ..
+  qsort(list + 2, directories_count - 2, sizeof(*list), sortmethod);
+  //Sort rest by sortmethod
   qsort(list + directories_count, list_size - directories_count, sizeof(*list), sortmethod);
 
   wchar_t **wcslist = ei_list_to_wcsl(list, list_size);
@@ -270,14 +271,21 @@ this_is_the_start:;
                 break;
       case action_nav_back:
                 if(mode == NAV){
-                  nav_back_sel();
+                  int rc = selction_wh_lazy_find_entry(&top, L"..");
+                  if(rc != -1 && list[rc].type == DT_DIR){
+                    choice = rc;
+                    goto exit_loop;
+                  }
                 }else{
                   goto _write;
                 }
                 break;
       case action_nav_forw:
                 if(mode == NAV){
-                  nav_forw_sel();
+                  if(list[top.data.selection.selection].type == DT_DIR){
+                    choice = top.data.selection.selection;
+                    goto exit_loop;
+                  }
                 }else{
                   goto _write;
                 }
@@ -326,6 +334,9 @@ exit_loop:
   free(starting_dir);
   fclose(f);
   endwin();
+  /*
+   * Returning a 1 or 0 controls whether or not lsc.sh will change directory
+   */
   if(quit == FORCE_QUIT){
     return EXIT_FAILURE;
   }
