@@ -29,6 +29,7 @@ typedef struct{
   long time;
   uint32_t mode;
   uint32_t type;
+  uint32_t size;
 }entry_info_t;
 
 
@@ -57,13 +58,11 @@ typedef enum{
 int match_selection_to_search(const wchar_t *srch, const selection_wh_data *data);
 size_t sum_wcs(const wchar_t *ws, size_t n);
 void change_selection(windowhandle *wh, const int index);
-void print_total(void *s){
-  fwprintf(stderr, L"%ls total: %ld\n", (wchar_t *)s, sum_wcs(s, wcslen((wchar_t *)s)));
-}
 /* To Do: add more sort methods */
 static int s_alphabetical(const void *a, const void *b);
 static int s_type(const void *a, const void *b);
 static int s_time(const void *a, const void *b);
+static int s_size(const void *a, const void *b);
 static void stat_dirent(const struct dirent *restrict d, struct stat *restrict s);
 wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
 static void bits_to_perms(char *bitstr, size_t n);
@@ -95,7 +94,7 @@ main(int argc, char **argv){
   setlocale(LC_ALL, "");
   home = getenv("HOME");
   snprintf(cachefile, PATH_MAX, "%s" CACHEFILE, home);
-  const char *opts = "natr";
+  const char *opts = "natrs";
   int opt;
   int flags = 0;
   int (*sortmethod)(const void *, const void *) = s_time;
@@ -114,6 +113,9 @@ main(int argc, char **argv){
         break;
       case 't':
         sortmethod = s_time;
+        break;
+      case 's':
+        sortmethod = s_size;
         break;
       default:
         exit(EXIT_FAILURE);
@@ -160,6 +162,7 @@ this_is_the_start:;
     memcpy(list[list_size].ws, went, (sizeof(wchar_t) * wcslen(went)) + 1);
     list[list_size].time = s.st_atim.tv_sec;
     list[list_size].mode = s.st_mode;
+    list[list_size].size = s.st_size;
     list[list_size].type = ent->d_type;
     list_size++;
   }
@@ -203,6 +206,8 @@ this_is_the_start:;
   fclose(fd);
   if(idx >= 0)
     change_selection(&top, idx);
+  int top_maxx, top_maxy;
+  get_inside_size(&top, &top_maxy, &top_maxx);
   top.updater(&top);
 
 
@@ -243,8 +248,8 @@ this_is_the_start:;
         if(mode == NAV){ quit = QUIT; goto exit_loop;
         } else goto _write;
         break;
-      case CTRL_D: top.curs.y+=LINES/2; break;
-      case CTRL_U: top.curs.y-=LINES/2; break;
+      case CTRL_D: top.curs.y = MIN(top.curs.y + top_maxy/2, top.data.selection.entries_count) ; break;
+      case CTRL_U: top.curs.y = MAX(top.curs.y - top_maxy/2, get_border_offset(&top)); break;
       case 'j':
                    if(mode == NAV) { top.curs.y++; break;
                    }else goto _write;
@@ -515,6 +520,13 @@ s_alphabetical(const void *a, const void *b){
   size_t totalb = sum_wcs(wb + extra, wcslen(wb) - extra);
 
   return (totala > totalb) - (totala < totalb);
+}
+int
+s_size(const void *a, const void *b){
+  const uint32_t wa = ((const entry_info_t *)a)->size;
+  const uint32_t wb = ((const entry_info_t *)b)->size;
+
+  return (wa > wb) - (wa < wb);
 }
 int
 s_type(const void *a, const void *b){
