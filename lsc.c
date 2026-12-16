@@ -504,7 +504,13 @@ update_cache(const char *target, int idx){
   }
   return rename(tmpfile, cachefile);
 }
-//Don't need this tbh
+
+#ifdef __DISABLE_FS_EDIT
+int _rename(int argc, char **argv){ return -1; }
+int _mkdir(int n, char **argv)    { return -1; }
+int _create(int n, char **argv)   { return -1; }
+int _remove(int argc, char **argv){ return -1; }
+#else
 int
 _remove(int argc, char **argv){
   assert(argc == 1);
@@ -512,12 +518,6 @@ _remove(int argc, char **argv){
   remove(path);
   return 0;
 }
-
-#ifdef __DISABLE_FS_EDIT
-int _rename(int argc, char **argv){ return -1; }
-int _mkdir(int n, char **argv){ return -1; }
-int _create(int n, char **argv){ return -1; }
-#else
 int
 _rename(int argc, char **argv){
   assert(argc == 2);
@@ -581,8 +581,8 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
       case 'k': top->curs.y--; break;
       case '?':
       case '/': info->mode = SEARCH; break;
-      case action_home: info->choice = HOME; break;
-      case action_start: info->choice = START; break; 
+      case action_home:  info->choice = HOME;  ret = REFRESH_LIST; break;
+      case action_start: info->choice = START; ret = REFRESH_LIST; break; 
       case KEY_ENTER:
                     info->choice = top->data.selection.selection;
                     if(info->info_entries[top->data.selection.selection].type == DT_DIR){
@@ -593,7 +593,7 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                     {
                       wcstombs(sels, top->data.selection.entries[top->data.selection.selection] + extra, PATH_MAX);
                       char *sels_rp = realpath(sels, NULL);
-                      int rc = remove(sels_rp); 
+                      int rc = _remove(1, &sels_rp); 
                       if(rc == -1){
                         info->mode = ERR_MSG;
                         clear_input_wh(search);
