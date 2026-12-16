@@ -23,6 +23,8 @@
 #define NOFOLLOW          UINT32_C(1)
 #define REVERSE           UINT32_C(1) << 1 //Nop
 #define DT_DIR		4
+#define TOP_WH  0
+#define SEARCH_WH 1
 
 typedef struct{
   wchar_t *ws;
@@ -54,6 +56,19 @@ typedef enum{
   NORMAL=  0,
 }choice_types_e;
 
+struct loop_info{
+  mode_e mode;
+  entry_info_t *info_entries;
+  size_t info_entries_n;
+  char *target;
+  int ch;
+  int choice;
+  int quit; 
+  int (*action)(int , char **); 
+  char *action_argv[8]; 
+  int action_argc; 
+};
+
 
 int match_selection_to_search(const wchar_t *srch, const selection_wh_data *data);
 size_t sum_wcs(const wchar_t *ws, size_t n);
@@ -68,10 +83,13 @@ wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
 static void bits_to_perms(char *bitstr, size_t n);
 static void select_sel(void);  
 static int retrieve_last_idx_from_cache(FILE *fd, const char *target);
-int update_cache(const char *cachefile, const char *target, int idx);
+static int update_cache(const char *target, int idx);
 static int _rename(int n, char **argv);
 static int _mkdir(int n, char **argv);
 static int _create(int n, char **argv);
+static int nav_loop(windowhandle **handles, size_t n, struct loop_info *info);
+static int search_loop(windowhandle **handles, size_t n, struct loop_info *info);
+static int action_loop(windowhandle **handles, size_t n, struct loop_info *info);
 
 //Pull these into nchelper
 void clear_input_wh(windowhandle *wh);
@@ -175,6 +193,7 @@ this_is_the_start:;
   //Sort rest by sortmethod
   qsort(list + directories_count, list_size - directories_count, sizeof(*list), sortmethod);
 
+  //Just the display of whats in the selection box, this shadows the actual list 'list' 
   wchar_t **wcslist = ei_list_to_wcsl(list, list_size);
   closedir(target_d);
 
@@ -184,7 +203,6 @@ this_is_the_start:;
   curs_set(1);
   mousemask(ALL_MOUSE_EVENTS & ~REPORT_MOUSE_POSITION,NULL);
   refresh();
-
 
   windowhandle top;
   init_wh(&top, WH_SELECTION);
@@ -206,8 +224,6 @@ this_is_the_start:;
   fclose(fd);
   if(idx >= 0)
     change_selection(&top, idx);
-  int top_maxx, top_maxy;
-  get_inside_size(&top, &top_maxy, &top_maxx);
   top.updater(&top);
 
 
@@ -226,230 +242,74 @@ this_is_the_start:;
   char *action_argv[8] = {0};
   int action_argc = 0;
 
+  windowhandle *handles[10];  //Shouldn't need more than 10
+  handles[TOP_WH] = &top;
+  handles[SEARCH_WH] = &search;
+  size_t handles_len = 2;
+  struct loop_info loopinf = {
+    .info_entries = list,
+    .info_entries_n = list_size,
+    .target = target,
+  };
+
 
 
   while(1){
-    top.updater(&top);
-    search.updater(&search);
+    int rc = 0;
+    for(size_t i = 0; i < handles_len; i++){
+      handles[i]->updater(handles[i]);
+    }
     if(mode == SEARCH  && strlen(search.data.input.input) == 0)
       search.data.input.default_text = "<esc>";
     if(mode != NAV) wh_focus(&search);
     doupdate();
     int ch = getch();
+    if(ch == CTRL_C){
+      loopinf.quit = FORCE_QUIT;
+      break;
+    }
+
+    loopinf.ch = ch;
+    switch(mode){
+      case NAV:
+        rc = nav_loop(handles, handles_len, &loopinf);
+        break;
+      case SEARCH:
+        rc = nav_loop(handles, handles_len, &loopinf);
+        break;
+      case ACTION:
+        rc = action_loop(handles, handles_len, &loopinf);
+        break;
+      case MSG:
+        break;
+      default:
+        ;
+    }
+    switch(rc){
+      case -1:
+      default:
+        ;
+    }
     if(mode == ERR_MSG){
       clear_input_wh(&search);
       mode = NAV;
     }
-
-    switch(ch){
-      case CTRL_C: 
-        quit = FORCE_QUIT; goto exit_loop;
-      case action_quit: 
-        if(mode == NAV){ quit = QUIT; goto exit_loop;
-        } else goto _write;
-        break;
-      case CTRL_D: top.curs.y = MIN(top.curs.y + top_maxy/2, top.data.selection.entries_count) ; break;
-      case CTRL_U: top.curs.y = MAX(top.curs.y - top_maxy/2, get_border_offset(&top)); break;
-      case 'j':
-                   if(mode == NAV) { top.curs.y++; break;
-                   }else goto _write;
-      case 'k': 
-                   if(mode == NAV) { top.curs.y--; break;
-                   }else goto _write;
-      case '?':
-      case '/': 
-                   if(mode == NAV){
-                     mode = SEARCH;
-                     break;
-                   } else{
-                     goto _write;
-                   }
-
-      case KEY_ESCAPE: 
-                mode = NAV;
-                clear_input_wh(&search);
-                search.data.input.default_text = "/ or ?";
-                break;
-      case KEY_DEL:
-                {
-                int i = delete_to_input_wh(&search);
-                search.curs.x -= i;
-                wchar_t tmp[PATH_MAX];
-                mbstowcs(tmp, search.data.input.input, PATH_MAX);
-                i = match_selection_to_search(tmp, &top.data.selection);
-                if(i != -1)
-                  change_selection(&top, i);
-                }
-                break;
-      case action_home:
-                if(mode == NAV){
-                  choice = HOME;
-                  goto exit_loop;
-                }else{
-                  goto _write;
-                }
-                break;
-      case action_start:
-                if(mode == NAV){
-                  choice = START;
-                  goto exit_loop;
-                }else{
-                  goto _write;
-                }
-                break;
-      case KEY_ENTER:
-                switch(mode){
-                  case NAV:
-                    choice = top.data.selection.selection;
-                    if(list[top.data.selection.selection].type == DT_DIR){
-                      goto exit_loop;
-                    }
-                    break;
-                  case ACTION:
-                    {
-                    if(action == _rename)
-                      action_argv[1] = search.data.input.input;
-                    if(action == _mkdir | action == _create)
-                      action_argv[0] = search.data.input.input;
-                    int rc = action(action_argc, action_argv);
-                    if(rc == -1){
-                      mode = ERR_MSG;
-                      clear_input_wh(&search);
-                      char *e = strerror(errno);
-                      memset(general_buffer, 0, sizeof(general_buffer));
-                      snprintf(general_buffer, PATH_MAX, "failed to complete action: %s", e);
-                      write_str_to_input_wh(&search, general_buffer);
-                      continue;
-                    }
-                    choice = NONE;
-                    goto exit_loop;
-                    }
-                  case SEARCH:
-                    mode = NAV;
-                  default:;
-                }
-                break;
-      case action_delete:
-                if(mode == NAV){
-                  char sels[PATH_MAX];
-                  wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
-                  char *sels_rp = realpath(sels, NULL);
-                  int rc = remove(sels_rp); 
-                  if(rc == -1){
-                    mode = ERR_MSG;
-                    clear_input_wh(&search);
-                    char *e = strerror(errno);
-                    memset(general_buffer, 0, sizeof(general_buffer));
-                    snprintf(general_buffer, PATH_MAX, "failed to complete action: %s", e);
-                    write_str_to_input_wh(&search, general_buffer);
-                  }
-                  free(sels_rp);
-                  if(rc != -1) goto exit_loop; else continue;
-                }else{
-                  goto _write;
-                }
-                break;
-      case action_create:
-                if(mode == NAV){
-                  mode = ACTION;
-                  action = _create;
-                  char sels[PATH_MAX];
-                  wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
-                  memset(general_buffer, 0, sizeof(general_buffer));
-                  snprintf(general_buffer, PATH_MAX, "%s/", target);
-                  write_str_to_input_wh(&search, general_buffer);
-                  action_argc = 1;
-                }else{
-                  goto _write;
-                }
-                break;
-      case action_mkdir:
-                if(mode == NAV){
-                  mode = ACTION;
-                  action = _mkdir;
-                  char sels[PATH_MAX];
-                  wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
-                  memset(general_buffer, 0, sizeof(general_buffer));
-                  snprintf(general_buffer, PATH_MAX, "%s/", target);
-                  write_str_to_input_wh(&search, general_buffer);
-                  action_argc = 1;
-                }else{
-                  goto _write;
-                }
-                break;
-      case action_rename:
-                if(mode == NAV){
-                  mode = ACTION;
-                  action = _rename;
-                  char sels[PATH_MAX];
-                  wcstombs(sels, top.data.selection.entries[top.data.selection.selection] + extra, PATH_MAX);
-                  memset(general_buffer, 0, sizeof(general_buffer));
-                  realpath(sels, general_buffer);
-                  write_str_to_input_wh(&search, general_buffer);
-                  action_argv[0] =  general_buffer;
-                  //Set action_argv[1] to input later, causing may make the pointer change
-                  action_argc = 2;
-                }else{
-                  goto _write;
-                }
-                break;
-      case action_nav_back:
-                if(mode == NAV){
-                  int rc = selction_wh_lazy_find_entry(&top, L"..");
-                  if(rc != -1 && list[rc].type == DT_DIR){
-                    choice = rc;
-                    goto exit_loop;
-                  }
-                }else{
-                  goto _write;
-                }
-                break;
-      case action_nav_forw:
-                if(mode == NAV){
-                  if(list[top.data.selection.selection].type == DT_DIR){
-                    choice = top.data.selection.selection;
-                    goto exit_loop;
-                  }
-                }else{
-                  goto _write;
-                }
-                break;
-      default:
-_write:
-                {
-                  if(mode != NAV){
-                    int i = write_to_input_wh(&search, ch);
-                    search.curs.x += i;
-                    if(mode == SEARCH){
-                      wchar_t tmp[PATH_MAX];
-                      mbstowcs(tmp, search.data.input.input, PATH_MAX);
-                      i = match_selection_to_search(tmp, &top.data.selection);
-                      if(i != -1){
-                        change_selection(&top, i);
-                      }
-                    }
-                  }
-                }
-    }
-
   }
-exit_loop:
+
   if(choice != NONE){
 
-    update_cache(cachefile, target, choice);
+    update_cache(loopinf.target, loopinf.choice);
     char dir[PATH_MAX] = {0};
-    memset(target, 0, sizeof(target));
-    if(choice == HOME){ //Special case to go to home;
-      strcpy(target, getenv("HOME"));
-    }else if(choice == START){ //Special case to go to original dir;
-      strcpy(target, starting_dir);
+    memset(loopinf.target, 0, sizeof(target)); //ehh... this looks weird because im resetting loopinf target but the original target knows the size
+    if(loopinf.choice == HOME){ //Special case to go to home;
+      strcpy(loopinf.target, getenv("HOME"));
+    }else if(loopinf.choice == START){ //Special case to go to original dir;
+      strcpy(loopinf.target, starting_dir);
     }else{
       wcstombs(dir, (top.data.selection.entries[choice])+extra, PATH_MAX);
       realpath(dir, dir);
-      strcpy(target, dir);
+      strcpy(loopinf.target, dir);
     }
-
-
   }
 
   for(size_t i = 0; i < list_size; i++)
@@ -457,14 +317,14 @@ exit_loop:
   free(wcslist);
   delete_wh(&search);
   delete_wh(&top);
-  if(!quit)
+  if(!loopinf.quit)
     goto this_is_the_start;
 
   FILE * f = fopen(OUTFILE, "w");
   if((flags & NOFOLLOW) != 0){
     fprintf(f, "%s",starting_dir);
   }else{
-    fprintf(f, "%s",target);
+    fprintf(f, "%s",loopinf.target);
   }
   free(starting_dir);
   fclose(f);
@@ -472,7 +332,7 @@ exit_loop:
   /*
    * Returning a 1 or 0 controls whether or not lsc.sh will change directory
    */
-  if(quit == FORCE_QUIT){
+  if(loopinf.quit == FORCE_QUIT){
     return EXIT_FAILURE;
   }
   return EXIT_SUCCESS;
@@ -578,7 +438,7 @@ retrieve_last_idx_from_cache(FILE *fd, const char *target){
   return -1;
 } 
 int
-update_cache(const char *cachefile, const char *target, int idx){
+update_cache(const char *target, int idx){
   char tmpfile[PATH_MAX];
   if(snprintf(tmpfile, sizeof tmpfile, "%s.tmp", cachefile) >= (int)sizeof tmpfile)
     return -1;
@@ -655,6 +515,7 @@ _create(int n, char **argv){
   }
   return fclose(fd);
 }
+//These can be done better with a memset, also should move them to nchelper library
 void
 clear_input_wh(windowhandle *wh){
 
@@ -674,4 +535,183 @@ write_str_to_input_wh(windowhandle *wh, const char *str){
     i++;
   }
 
+}
+int
+nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
+  char sels[PATH_MAX];
+  windowhandle *top    = handles[TOP_WH];
+  windowhandle *search = handles[SEARCH_WH];
+  int top_maxx, top_maxy;
+  get_inside_size(top, &top_maxy, &top_maxx);
+
+  int ret = 0;
+    switch(info->ch){
+      case action_quit: 
+        return QUIT;
+        //Not perfect but thats due to how I implemented scrolling, its okay for now, fixing would mean messing with rin 
+      case CTRL_D: top->curs.y = MIN(top->curs.y + top_maxy/2, top->data.selection.entries_count) ; break;
+      case CTRL_U: top->curs.y = MAX(top_maxy/2, get_border_offset(top)); break;
+      case 'j': top->curs.y++; break;
+      case 'k': top->curs.y--; break;
+      case '?':
+      case '/': info->mode = SEARCH; break;
+      case action_home: info->choice = HOME; break;
+      case action_start: info->choice = START; break; 
+      case KEY_ENTER:
+                    info->choice = top->data.selection.selection;
+                    if(info->info_entries[top->data.selection.selection].type == DT_DIR){
+                      break;
+                    }
+      case action_delete:
+                    {
+                      wcstombs(sels, top->data.selection.entries[top->data.selection.selection] + extra, PATH_MAX);
+                      char *sels_rp = realpath(sels, NULL);
+                      int rc = remove(sels_rp); 
+                      if(rc == -1){
+                        info->mode = ERR_MSG;
+                        clear_input_wh(search);
+                        char *e = strerror(errno);
+                        memset(general_buffer, 0, sizeof(general_buffer));
+                        snprintf(general_buffer, PATH_MAX, "failed to complete action: %s", e);
+                        write_str_to_input_wh(search, general_buffer);
+                        ret = -1;
+                      }
+                      free(sels_rp);
+                      break;
+                    }
+      case action_create:
+                info->mode = ACTION;
+                info->action = _create;
+                wcstombs(sels, top->data.selection.entries[top->data.selection.selection] + extra, PATH_MAX);
+                memset(general_buffer, 0, sizeof(general_buffer));
+                snprintf(general_buffer, PATH_MAX, "%s/", info->target);
+                write_str_to_input_wh(search, general_buffer);
+                info->action_argc = 1;
+                break;
+      case action_mkdir:
+                info->mode = ACTION;
+                info->action = _mkdir;
+                wcstombs(sels, top->data.selection.entries[top->data.selection.selection] + extra, PATH_MAX);
+                memset(general_buffer, 0, sizeof(general_buffer));
+                snprintf(general_buffer, PATH_MAX, "%s/", info->target);
+                write_str_to_input_wh(search, general_buffer);
+                info->action_argc = 1;
+                break;
+      case action_rename:
+                info->mode = ACTION;
+                info->action = _rename;
+                wcstombs(sels, top->data.selection.entries[top->data.selection.selection] + extra, PATH_MAX);
+                memset(general_buffer, 0, sizeof(general_buffer));
+                realpath(sels, general_buffer);
+                write_str_to_input_wh(search, general_buffer);
+                info->action_argv[0] =  general_buffer;
+                //Set action_argv[1] to input later, causing may make the pointer change
+                info->action_argc = 2;
+                break;
+      case action_nav_back:
+                {
+                  int rc = selction_wh_lazy_find_entry(top, L"..");
+                  if(rc != -1 && info->info_entries[rc].type == DT_DIR){
+                    info->choice = rc;
+                  }
+                  break;
+                }
+      case action_nav_forw:
+                  if(info->info_entries[top->data.selection.selection].type == DT_DIR){
+                    info->choice = top->data.selection.selection;
+                  }
+      default:
+                  ;
+    }
+  return ret;
+}
+int
+search_loop(windowhandle **handles, size_t n, struct loop_info *info){
+  char sels[PATH_MAX];
+  windowhandle *top    = handles[TOP_WH];
+  windowhandle *search = handles[SEARCH_WH];
+  int ret = 0;
+  switch(info->ch){
+    case KEY_ESCAPE: 
+      info->mode = NAV;
+      clear_input_wh(search);
+      search->data.input.default_text = "/ or ?";
+      break;
+    case KEY_DEL:
+      {
+        int i = delete_to_input_wh(search);
+        search->curs.x -= i;
+        wchar_t tmp[PATH_MAX];
+        mbstowcs(tmp, search->data.input.input, PATH_MAX);
+        i = match_selection_to_search(tmp, &top->data.selection);
+        if(i != -1)
+          change_selection(top, i);
+      }
+      break;
+    case KEY_ENTER:
+      info->mode = NAV;
+      break;
+    default:
+      {
+          int i = write_to_input_wh(search, info->ch);
+          search->curs.x += i;
+          wchar_t tmp[PATH_MAX];
+          mbstowcs(tmp, search->data.input.input, PATH_MAX);
+          i = match_selection_to_search(tmp, &top->data.selection);
+          if(i != -1)
+            change_selection(top, i);
+      }
+  }
+  return ret;
+}
+
+int
+action_loop(windowhandle **handles, size_t n, struct loop_info *info){
+  char sels[PATH_MAX];
+  windowhandle *top    = handles[TOP_WH];
+  windowhandle *search = handles[SEARCH_WH];
+  int ret = 0;
+
+  switch(info->ch){
+    case KEY_ESCAPE: 
+      info->mode = NAV;
+      clear_input_wh(search);
+      search->data.input.default_text = "/ or ?";
+      break;
+    case KEY_DEL:
+      {
+        int i = delete_to_input_wh(search);
+        search->curs.x -= i;
+        wchar_t tmp[PATH_MAX];
+        mbstowcs(tmp, search->data.input.input, PATH_MAX);
+        i = match_selection_to_search(tmp, &top->data.selection);
+        if(i != -1)
+          change_selection(top, i);
+      }
+      break;
+    case KEY_ENTER:
+      if(info->action == _rename)
+        info->action_argv[1] = search->data.input.input;
+      if(info->action == _mkdir | info->action == _create)
+        info->action_argv[0] = search->data.input.input;
+      int rc = info->action(info->action_argc, info->action_argv);
+      if(rc == -1){
+        info->mode = ERR_MSG;
+        clear_input_wh(search);
+        char *e = strerror(errno);
+        memset(general_buffer, 0, sizeof(general_buffer));
+        snprintf(general_buffer, PATH_MAX, "failed to complete action: %s", e);
+        write_str_to_input_wh(search, general_buffer);
+        ret = -1;
+      }
+      info->choice = NONE;
+      break;
+      break;
+    default:
+      {
+      int i = write_to_input_wh(search, info->ch);
+      search->curs.x += i;
+      }
+  }
+  return ret;
 }
