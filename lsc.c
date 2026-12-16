@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 //debug saftey, return -1 on all filesystem edit commands
 #define __DISABLE_FS_EDIT
+#define __WCSLISTF
 
 #include <stdint.h>
 #include <linux/limits.h>
@@ -96,6 +97,7 @@ static int s_time(const void *a, const void *b);
 static int s_size(const void *a, const void *b);
 static void stat_dirent(const struct dirent *restrict d, struct stat *restrict s);
 wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
+wchar_t ** ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const size_t maxwidth);
 static void bits_to_perms(char *bitstr, size_t n);
 static void select_sel(void);  
 static int retrieve_last_idx_from_cache(FILE *fd, const char *target);
@@ -175,6 +177,8 @@ this_is_the_start:;
   size_t list_size = 0;
   extra = wcslen(L"(d) rwxrwxrwx\t");
   size_t directories_count = 0;
+  //Used for formatting later
+  size_t longest_name_so_far_long_variable = 0;
 
   while((ent = readdir(target_d)) != NULL && list_size < LIST_MAX){
     wchar_t went[NAME_MAX] = {0};
@@ -198,6 +202,11 @@ this_is_the_start:;
     list[list_size].mode = s.st_mode;
     list[list_size].size = s.st_size;
     list[list_size].type = ent->d_type;
+
+    size_t len = wcslen(list[list_size].ws);
+    if(len > longest_name_so_far_long_variable)
+      longest_name_so_far_long_variable = len;
+
     list_size++;
   }
   //Bring . and .. to the top
@@ -210,7 +219,11 @@ this_is_the_start:;
   qsort(list + directories_count, list_size - directories_count, sizeof(*list), sortmethod);
 
   //Just the display of whats in the selection box, this shadows the actual list 'list' 
+#ifdef __WCSLISTF
+  wchar_t **wcslist = ei_list_to_wcslf(list, list_size, longest_name_so_far_long_variable) ;
+#else
   wchar_t **wcslist = ei_list_to_wcsl(list, list_size);
+#endif
   closedir(target_d);
 
   initscr();
@@ -325,7 +338,7 @@ this_is_the_start:;
     }else if(loopinf.choice == START){ //Special case to go to original dir;
       strcpy(loopinf.target, starting_dir);
     }else{
-      wcstombs(dir, (top.data.selection.entries[loopinf.choice])+extra, PATH_MAX);
+      wcstombs(dir, list[loopinf.choice].ws+extra, PATH_MAX);
       realpath(dir, dir);
       strcpy(loopinf.target, dir);
     }
@@ -334,6 +347,10 @@ this_is_the_start:;
   for(size_t i = 0; i < list_size; i++)
     free(wcslist[i]);
   free(wcslist);
+#ifdef __WCSLISTF
+  for(size_t i = 0; i < list_size; i++)
+    free(list[i].ws);
+#endif
   delete_wh(&search);
   delete_wh(&top);
   if(!loopinf.quit)
@@ -421,6 +438,40 @@ stat_dirent(const struct dirent *restrict d, struct stat *restrict s){
     perror("stat:");
   }
 }
+#ifdef __WCSLISTF
+/*
+ * THIS DOES NOT SHADOW THE ORIGINAL LIST, NOW BOTH LISTS MUST BE FREED!
+ * the order of the returned list WILL be the same as entries, so it should*
+ * be safe to use wh.data.selection.selection to grab corresponding original
+ * entry
+ *
+ * *i hope
+ *
+ * will print entries[i].ws then [fmt ...
+ *
+ */
+wchar_t **
+ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const size_t maxwidth){
+  wchar_t **list = calloc(n, sizeof(wchar_t *));
+  for(size_t i = 0; i < n; i++){
+    wchar_t buf[NAME_MAX] = {0};
+    swprintf(buf, NAME_MAX,
+        L"%-*.*ls\t%8ld\t", 
+        maxwidth,
+        maxwidth,
+        entries[i].ws,
+        entries[i].size
+        );
+    list[i] = wcsdup(buf);
+  }
+
+  return list;
+}
+#else
+/* old */
+/*
+ * !!! returned list shadows the original list pointers
+ */
 wchar_t **
 ei_list_to_wcsl(const entry_info_t * entries, const size_t n){
   wchar_t **list = calloc(n, sizeof(wchar_t *));
@@ -429,6 +480,7 @@ ei_list_to_wcsl(const entry_info_t * entries, const size_t n){
 
   return list;
 }
+#endif
 void
 bits_to_perms(char *bitstr, size_t n){
   char replace = '-';
