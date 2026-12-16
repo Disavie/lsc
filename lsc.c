@@ -1,7 +1,6 @@
 #define _XOPEN_SOURCE 700
 //debug saftey, return -1 on all filesystem edit commands
 #define __DISABLE_FS_EDIT
-#define __WCSLISTF
 
 #include <time.h>
 #include <stdint.h>
@@ -41,7 +40,7 @@ typedef struct{
   long time;
   uint32_t mode;
   uint32_t type;
-  uint32_t size;
+  long size;
 }entry_info_t;
 
 
@@ -109,6 +108,8 @@ static int _create(int n, char **argv);
 static int nav_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static int search_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static int action_loop(windowhandle **handles, size_t n, struct loop_info *info);
+void to_human_readable(int size, char *dest);
+void wto_human_readable(int size, wchar_t *dest);
 
 //Pull these into nchelper
 void clear_input_wh(windowhandle *wh);
@@ -221,12 +222,8 @@ this_is_the_start:;
 
   initscr();
   //Just the display of whats in the selection box, this shadows the actual list 'list' 
-#ifdef __WCSLISTF
   int longest = MAX(longest_name_so_far_long_variable, COLS/4);
   wchar_t **wcslist = ei_list_to_wcslf(list, list_size, longest);
-#else
-  wchar_t **wcslist = ei_list_to_wcsl(list, list_size);
-#endif
   closedir(target_d);
 
   noecho();
@@ -346,13 +343,12 @@ this_is_the_start:;
     }
   }
 
-  for(size_t i = 0; i < list_size; i++)
+  for(size_t i = 0; i < list_size; i++){
     free(wcslist[i]);
-  free(wcslist);
-#ifdef __WCSLISTF
-  for(size_t i = 0; i < list_size; i++)
     free(list[i].ws);
-#endif
+  }
+  free(wcslist);
+
   delete_wh(&search);
   delete_wh(&top);
   if(!loopinf.quit)
@@ -440,7 +436,6 @@ stat_dirent(const struct dirent *restrict d, struct stat *restrict s){
     perror("stat:");
   }
 }
-#ifdef __WCSLISTF
 /*
  * THIS DOES NOT SHADOW THE ORIGINAL LIST, NOW BOTH LISTS MUST BE FREED!
  * the order of the returned list WILL be the same as entries, so it should*
@@ -457,25 +452,27 @@ ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const int maxwidt
   wchar_t **list = calloc(n, sizeof(wchar_t *));
   for(size_t i = 0; i < n; i++){
     wchar_t buf[NAME_MAX] = {0};
+    wchar_t size_wstr[8];
+    m_wto_human_readable(entries[i].size, size_wstr, 8);
 #define TIMESTR_LEN 64
     wchar_t timestr[TIMESTR_LEN];
     struct tm tm;
     localtime_r(&entries[i].time, &tm);
     wcsftime(timestr, TIMESTR_LEN, L"%c", &tm);
     swprintf(buf, NAME_MAX,
-        L"%-*.*ls\t%ld\t%ls", 
-        maxwidth,
-        maxwidth,
-        entries[i].ws,
-        entries[i].size,
-        timestr
+        L"%-*.*ls" //wstring
+        "%*.*ls%-*s"   //size
+        "%-*.*ls"  //access time
+        , 
+        maxwidth, maxwidth, entries[i].ws,
+        maxwidth/2, maxwidth/2,  size_wstr, maxwidth/2, "",
+        maxwidth, maxwidth, timestr
         );
     list[i] = wcsdup(buf);
   }
 
   return list;
 }
-#else
 /* old */
 /*
  * !!! returned list shadows the original list pointers
@@ -488,7 +485,6 @@ ei_list_to_wcsl(const entry_info_t * entries, const size_t n){
 
   return list;
 }
-#endif
 void
 bits_to_perms(char *bitstr, size_t n){
   char replace = '-';
@@ -635,9 +631,13 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
         info->quit = QUIT;
         break;
         //Not perfect but thats due to how I implemented scrolling, its okay for now, fixing would mean messing with rin 
-      case CTRL_D: top->curs.y = MIN(top->curs.y + top_maxy/2, top->data.selection.entries_count) ; break;
-      case CTRL_U: top->curs.y = MAX(top_maxy/2, get_border_offset(top)); break;
-      case 'j': top->curs.y++; break;
+      case CTRL_D:
+        top->curs.y = MIN(top->curs.y + top_maxy/2,
+            (int)top->data.selection.entries_count + get_border_offset(top) - 1);
+        break;
+      case CTRL_U:
+        top->curs.y = MAX(top->curs.y - top_maxy/2, get_border_offset(top));
+        break;      case 'j': top->curs.y++; break;
       case 'k': top->curs.y--; break;
       case '?':
       case '/': info->mode = SEARCH; break;
