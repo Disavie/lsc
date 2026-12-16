@@ -1,4 +1,7 @@
 #define _XOPEN_SOURCE 700
+//debug saftey, return -1 on all filesystem edit commands
+#define __DISABLE_FS_EDIT
+
 #include <stdint.h>
 #include <linux/limits.h>
 #include <locale.h>
@@ -263,8 +266,9 @@ this_is_the_start:;
 
 
   int done = 0;
+  int rc = 0;
   while(!done){
-    int rc = 0;
+
     for(size_t i = 0; i < handles_len; i++){
       handles[i]->updater(handles[i]);
     }
@@ -307,6 +311,8 @@ this_is_the_start:;
       case OK:
       default: ;
     }
+    if(loopinf.quit)
+      done = 1;
   }
 
   if(loopinf.choice != NONE){
@@ -507,6 +513,11 @@ _remove(int argc, char **argv){
   return 0;
 }
 
+#ifdef __DISABLE_FS_EDIT
+int _rename(int argc, char **argv){ return -1; }
+int _mkdir(int n, char **argv){ return -1; }
+int _create(int n, char **argv){ return -1; }
+#else
 int
 _rename(int argc, char **argv){
   assert(argc == 2);
@@ -528,6 +539,7 @@ _create(int n, char **argv){
   }
   return fclose(fd);
 }
+#endif
 //These can be done better with a memset, also should move them to nchelper library
 void
 clear_input_wh(windowhandle *wh){
