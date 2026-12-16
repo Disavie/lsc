@@ -3,6 +3,7 @@
 #define __DISABLE_FS_EDIT
 #define __WCSLISTF
 
+#include <time.h>
 #include <stdint.h>
 #include <linux/limits.h>
 #include <locale.h>
@@ -97,7 +98,7 @@ static int s_time(const void *a, const void *b);
 static int s_size(const void *a, const void *b);
 static void stat_dirent(const struct dirent *restrict d, struct stat *restrict s);
 wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
-wchar_t ** ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const size_t maxwidth);
+wchar_t ** ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const int maxwidth);
 static void bits_to_perms(char *bitstr, size_t n);
 static void select_sel(void);  
 static int retrieve_last_idx_from_cache(FILE *fd, const char *target);
@@ -218,15 +219,16 @@ this_is_the_start:;
   //Sort rest by sortmethod
   qsort(list + directories_count, list_size - directories_count, sizeof(*list), sortmethod);
 
+  initscr();
   //Just the display of whats in the selection box, this shadows the actual list 'list' 
 #ifdef __WCSLISTF
-  wchar_t **wcslist = ei_list_to_wcslf(list, list_size, longest_name_so_far_long_variable) ;
+  int longest = MAX(longest_name_so_far_long_variable, COLS/4);
+  wchar_t **wcslist = ei_list_to_wcslf(list, list_size, longest);
 #else
   wchar_t **wcslist = ei_list_to_wcsl(list, list_size);
 #endif
   closedir(target_d);
 
-  initscr();
   noecho();
   cbreak();
   curs_set(1);
@@ -451,16 +453,22 @@ stat_dirent(const struct dirent *restrict d, struct stat *restrict s){
  *
  */
 wchar_t **
-ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const size_t maxwidth){
+ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const int maxwidth){
   wchar_t **list = calloc(n, sizeof(wchar_t *));
   for(size_t i = 0; i < n; i++){
     wchar_t buf[NAME_MAX] = {0};
+#define TIMESTR_LEN 64
+    wchar_t timestr[TIMESTR_LEN];
+    struct tm tm;
+    localtime_r(&entries[i].time, &tm);
+    wcsftime(timestr, TIMESTR_LEN, L"%c", &tm);
     swprintf(buf, NAME_MAX,
-        L"%-*.*ls\t%8ld\t", 
+        L"%-*.*ls\t%ld\t%ls", 
         maxwidth,
         maxwidth,
         entries[i].ws,
-        entries[i].size
+        entries[i].size,
+        timestr
         );
     list[i] = wcsdup(buf);
   }
