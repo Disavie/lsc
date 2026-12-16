@@ -25,6 +25,11 @@
 #define DT_DIR		4
 #define TOP_WH  0
 #define SEARCH_WH 1
+//Overwrite ncurses OK
+#ifdef OK
+#undef OK
+#endif
+
 
 typedef struct{
   wchar_t *ws;
@@ -43,6 +48,7 @@ typedef enum{
   ERR_MSG,
 }mode_e;
 
+//Quittype
 enum{
   NOP = 0,
   QUIT,
@@ -55,6 +61,13 @@ typedef enum{
   NONE  = -1,
   NORMAL=  0,
 }choice_types_e;
+
+typedef enum{
+  ERROR         = -1,
+  OK,
+  REFRESH_LIST,
+
+}retvals;
 
 struct loop_info{
   mode_e mode;
@@ -235,13 +248,6 @@ this_is_the_start:;
   search.flags |= NCH_SHOW_CURSOR;
 
 
-  int choice = NONE;
-  int quit = NOP;
-  mode_e mode = NAV;
-  int (*action)(int , char **) = NULL;
-  char *action_argv[8] = {0};
-  int action_argc = 0;
-
   windowhandle *handles[10];  //Shouldn't need more than 10
   handles[TOP_WH] = &top;
   handles[SEARCH_WH] = &search;
@@ -250,32 +256,39 @@ this_is_the_start:;
     .info_entries = list,
     .info_entries_n = list_size,
     .target = target,
+    .mode = NAV,
+    .quit = NOP,
+    .choice = NONE,
   };
 
 
-
-  while(1){
+  int done = 0;
+  while(!done){
     int rc = 0;
     for(size_t i = 0; i < handles_len; i++){
       handles[i]->updater(handles[i]);
     }
-    if(mode == SEARCH  && strlen(search.data.input.input) == 0)
+    if(loopinf.mode == SEARCH  && strlen(search.data.input.input) == 0)
       search.data.input.default_text = "<esc>";
-    if(mode != NAV) wh_focus(&search);
+    if(loopinf.mode != NAV) wh_focus(&search);
     doupdate();
     int ch = getch();
     if(ch == CTRL_C){
       loopinf.quit = FORCE_QUIT;
       break;
     }
+    if(loopinf.mode == ERR_MSG){
+      clear_input_wh(&search);
+      loopinf.mode = NAV;
+    }
 
     loopinf.ch = ch;
-    switch(mode){
+    switch(loopinf.mode){
       case NAV:
         rc = nav_loop(handles, handles_len, &loopinf);
         break;
       case SEARCH:
-        rc = nav_loop(handles, handles_len, &loopinf);
+        rc = search_loop(handles, handles_len, &loopinf);
         break;
       case ACTION:
         rc = action_loop(handles, handles_len, &loopinf);
@@ -286,17 +299,17 @@ this_is_the_start:;
         ;
     }
     switch(rc){
-      case -1:
-      default:
-        ;
-    }
-    if(mode == ERR_MSG){
-      clear_input_wh(&search);
-      mode = NAV;
+      case ERROR:
+        break;
+      case REFRESH_LIST:
+        done = 1;
+        break;
+      case OK:
+      default: ;
     }
   }
 
-  if(choice != NONE){
+  if(loopinf.choice != NONE){
 
     update_cache(loopinf.target, loopinf.choice);
     char dir[PATH_MAX] = {0};
@@ -306,7 +319,7 @@ this_is_the_start:;
     }else if(loopinf.choice == START){ //Special case to go to original dir;
       strcpy(loopinf.target, starting_dir);
     }else{
-      wcstombs(dir, (top.data.selection.entries[choice])+extra, PATH_MAX);
+      wcstombs(dir, (top.data.selection.entries[loopinf.choice])+extra, PATH_MAX);
       realpath(dir, dir);
       strcpy(loopinf.target, dir);
     }
@@ -544,10 +557,11 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
   int top_maxx, top_maxy;
   get_inside_size(top, &top_maxy, &top_maxx);
 
-  int ret = 0;
+  int ret = OK;
     switch(info->ch){
       case action_quit: 
-        return QUIT;
+        info->quit = QUIT;
+        break;
         //Not perfect but thats due to how I implemented scrolling, its okay for now, fixing would mean messing with rin 
       case CTRL_D: top->curs.y = MIN(top->curs.y + top_maxy/2, top->data.selection.entries_count) ; break;
       case CTRL_U: top->curs.y = MAX(top_maxy/2, get_border_offset(top)); break;
@@ -560,8 +574,9 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
       case KEY_ENTER:
                     info->choice = top->data.selection.selection;
                     if(info->info_entries[top->data.selection.selection].type == DT_DIR){
-                      break;
+                      ret = REFRESH_LIST;
                     }
+                    break;
       case action_delete:
                     {
                       wcstombs(sels, top->data.selection.entries[top->data.selection.selection] + extra, PATH_MAX);
@@ -574,9 +589,9 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                         memset(general_buffer, 0, sizeof(general_buffer));
                         snprintf(general_buffer, PATH_MAX, "failed to complete action: %s", e);
                         write_str_to_input_wh(search, general_buffer);
-                        ret = -1;
                       }
                       free(sels_rp);
+                      ret = rc == -1 ? ERROR : REFRESH_LIST;
                       break;
                     }
       case action_create:
@@ -613,13 +628,16 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                   int rc = selction_wh_lazy_find_entry(top, L"..");
                   if(rc != -1 && info->info_entries[rc].type == DT_DIR){
                     info->choice = rc;
+                    ret = REFRESH_LIST;
                   }
                   break;
                 }
       case action_nav_forw:
                   if(info->info_entries[top->data.selection.selection].type == DT_DIR){
                     info->choice = top->data.selection.selection;
+                    ret = REFRESH_LIST;
                   }
+                  break;
       default:
                   ;
     }
@@ -702,10 +720,9 @@ action_loop(windowhandle **handles, size_t n, struct loop_info *info){
         memset(general_buffer, 0, sizeof(general_buffer));
         snprintf(general_buffer, PATH_MAX, "failed to complete action: %s", e);
         write_str_to_input_wh(search, general_buffer);
-        ret = -1;
       }
+      ret = rc == -1 ? ERROR : REFRESH_LIST;
       info->choice = NONE;
-      break;
       break;
     default:
       {
