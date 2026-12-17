@@ -42,6 +42,8 @@
 +   [x] pull switches into mode-specific switches instead of 1 huge one
 + ~~[ ] attempt to show contents of current selction (preview file or show children)~~
 +   [ ] add group move (and rename?)
++   [ ] add some delete protection against deleting files with untracked git changes?
+        - could be cool, not sure how hard this will be, need to get commands (and command prompts y/n) working first
 
 
 
