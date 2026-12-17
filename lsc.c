@@ -122,13 +122,6 @@ void clear_input_wh(windowhandle *wh);
 void write_str_to_input_wh(windowhandle *wh, const char *str);
 
 
-/*
- *  extra added so I can format it as:
- *  (d)  directory_entry
- *       file
- *       ...
- */
-static size_t extra;
 static const char *home;
 static char cachefile[PATH_MAX];
 static char general_buffer[PATH_MAX];
@@ -183,7 +176,6 @@ this_is_the_start:;
   
   entry_info_t list[LIST_MAX];
   size_t list_size = 0;
-  extra = wcslen(L"(d) rwxrwxrwx  ");
   size_t directories_count = 0;
   //Used for formatting later
   size_t longest_name_so_far_long_variable = 0;
@@ -199,11 +191,12 @@ this_is_the_start:;
       char bitstr[32] = {0};
       int written = m_bits2(s.st_mode, bitstr, 9);
       bits_to_perms(bitstr, 9);
-      swprintf(went, NAME_MAX, L"%s %s  ",
+      swprintf(went, NAME_MAX,
+          L"%s %s  ",
           ent->d_type == DT_DIR ? "(d)" : "   ",
           bitstr
           );
-    mbstowcs(went + extra, ent->d_name, NAME_MAX - extra);
+    mbstowcs(went, ent->d_name, NAME_MAX);
     list[list_size].ws = calloc(wcslen(went) + 1, sizeof(wchar_t));
     memcpy(list[list_size].ws, went, (sizeof(wchar_t) * wcslen(went)) + 1);
     list[list_size].time = s.st_atim.tv_sec;
@@ -387,7 +380,7 @@ this_is_the_start:;
     }else if(loopinf.choice == START){ //Special case to go to original dir;
       strcpy(loopinf.target, starting_dir);
     }else{
-      wcstombs(dir, list[loopinf.choice].ws+extra, PATH_MAX);
+      wcstombs(dir, list[loopinf.choice].ws, PATH_MAX);
       realpath(dir, dir);
       strcpy(loopinf.target, dir);
     }
@@ -462,8 +455,8 @@ s_alphabetical(const void *a, const void *b){
   const wchar_t *wb = ((const entry_info_t *)b)->ws;
 
   //Dont include info bits in the total
-  size_t totala = sum_wcs(wa + extra, wcslen(wa) - extra);
-  size_t totalb = sum_wcs(wb + extra, wcslen(wb) - extra);
+  size_t totala = sum_wcs(wa, wcslen(wa));
+  size_t totalb = sum_wcs(wb, wcslen(wb));
 
   return (totala > totalb) - (totala < totalb);
 }
@@ -709,7 +702,7 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                     break;
       case action_delete:
                     {
-                      wcstombs(sels, info->info_entries[top->data.selection.selection].ws + extra, PATH_MAX);
+                      wcstombs(sels, info->info_entries[top->data.selection.selection].ws, PATH_MAX);
                       char *sels_rp = realpath(sels, NULL);
                       int rc = _remove(1, &sels_rp); 
                       if(rc == -1){
@@ -727,7 +720,6 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
       case action_create:
                 info->mode = ACTION;
                 info->action = _create;
-                wcstombs(sels, top->data.selection.entries[top->data.selection.selection] + extra, PATH_MAX);
                 memset(general_buffer, 0, sizeof(general_buffer));
                 snprintf(general_buffer, PATH_MAX, "%s/", info->target);
                 write_str_to_input_wh(search, general_buffer);
@@ -736,7 +728,6 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
       case action_mkdir:
                 info->mode = ACTION;
                 info->action = _mkdir;
-                wcstombs(sels, top->data.selection.entries[top->data.selection.selection] + extra, PATH_MAX);
                 memset(general_buffer, 0, sizeof(general_buffer));
                 snprintf(general_buffer, PATH_MAX, "%s/", info->target);
                 write_str_to_input_wh(search, general_buffer);
@@ -745,7 +736,7 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
       case action_rename:
                 info->mode = ACTION;
                 info->action = _rename;
-                wcstombs(sels, top->data.selection.entries[top->data.selection.selection] + extra, PATH_MAX);
+                wcstombs(sels, top->data.selection.entries[top->data.selection.selection], PATH_MAX);
                 memset(general_buffer, 0, sizeof(general_buffer));
                 realpath(sels, general_buffer);
                 write_str_to_input_wh(search, general_buffer);
@@ -780,7 +771,7 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                     ret = ERROR;
                   }else{
                     memset(general_buffer, 0, sizeof(general_buffer));
-                    wcstombs(general_buffer, info->info_entries[top->data.selection.selection].ws + extra, PATH_MAX);
+                    wcstombs(general_buffer, info->info_entries[top->data.selection.selection].ws, PATH_MAX);
                     def_prog_mode();
                     endwin();
                     pid_t pid = fork();
