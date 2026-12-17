@@ -39,12 +39,18 @@ struct stat s;
 #undef OK
 #endif
 
+#define RIGHT_PADDED(wstr, width, margin)          \
+    (width) - (margin), (width) - (margin), (wstr), \
+    (margin), L""
+#define WPRINT_CENTERED(wstr, width) \
+  RIGHT_PADDED(wstr, width, width/2)
+
 
 typedef struct{
   wchar_t *ws;
   long time;
+  wchar_t *wcsmode;
   uint32_t mode;
-  uint32_t type;
   long size;
 }entry_info_t;
 
@@ -181,28 +187,21 @@ this_is_the_start:;
   size_t longest_name_so_far_long_variable = 0;
 
   while((ent = readdir(target_d)) != NULL && list_size < LIST_MAX){
-    wchar_t went[NAME_MAX] = {0};
-    if(ent->d_type == DT_DIR){
-      directories_count++;
-    }
-
     struct stat s;
     stat_dirent(ent, &s);
-      char bitstr[32] = {0};
-      int written = m_bits2(s.st_mode, bitstr, 9);
-      bits_to_perms(bitstr, 9);
-      swprintf(went, NAME_MAX,
-          L"%s %s  ",
-          ent->d_type == DT_DIR ? "(d)" : "   ",
-          bitstr
-          );
-    mbstowcs(went, ent->d_name, NAME_MAX);
-    list[list_size].ws = calloc(wcslen(went) + 1, sizeof(wchar_t));
-    memcpy(list[list_size].ws, went, (sizeof(wchar_t) * wcslen(went)) + 1);
     list[list_size].time = s.st_atim.tv_sec;
     list[list_size].mode = s.st_mode;
     list[list_size].size = s.st_size;
-    list[list_size].type = ent->d_type;
+    wchar_t went[NAME_MAX] = {0};
+    mbstowcs(went, ent->d_name, NAME_MAX);
+    if(S_IFDIR & s.st_mode){
+      directories_count++;
+      swprintf(went + wcslen(went), NAME_MAX, L"/");
+    }
+    list[list_size].ws = calloc(wcslen(went) + 1, sizeof(wchar_t));
+    swprintf(list[list_size].ws, NAME_MAX, L"%ls", went);
+
+
 
     size_t len = wcslen(list[list_size].ws);
     if(len > longest_name_so_far_long_variable)
@@ -254,15 +253,16 @@ this_is_the_start:;
   mbstowcs(wtarget, target, PATH_MAX);
 #define HEADERSTRLEN 256
   wchar_t headerstr[HEADERSTRLEN];
-  //Update to match ei_list_to_wcslf format
   swprintf(headerstr, HEADERSTRLEN,
-        L"%-*.*ls" //wstring
-        "%*.*ls%-*s"   //size
-        "%-*.*ls"  //access time
+        L"%*.*ls%*ls"
+        L"%*.*ls%*ls"
+        L"%*.*ls%*ls"
+        L"%*.*ls%*ls"
         , 
-        longest, longest, L"Name",
-        longest/2, longest/2,  L"Size", longest/2, "",
-        longest, longest, L"Date Last Accessed"
+        WPRINT_CENTERED(L"Name", (int)1.5*longest),
+        WPRINT_CENTERED(L"Permissions", longest),
+        WPRINT_CENTERED(L"Size", longest),
+        WPRINT_CENTERED(L"Date", longest)
       );
   header.data.buffer.contents = (wchar_t *[]){wtarget, headerstr};
   header.data.buffer.rmax = 2;
@@ -469,8 +469,8 @@ s_size(const void *a, const void *b){
 }
 int
 s_type(const void *a, const void *b){
-  const uint32_t wa = ((const entry_info_t *)a)->type;
-  const uint32_t wb = ((const entry_info_t *)b)->type;
+  const uint32_t wa = ((const entry_info_t *)a)->mode;
+  const uint32_t wb = ((const entry_info_t *)b)->mode;
 
   return (wa > wb) - (wa < wb);
 
@@ -505,13 +505,15 @@ ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const int maxwidt
     localtime_r(&entries[i].time, &tm);
     wcsftime(timestr, TIMESTR_LEN, L"%c", &tm);
     swprintf(buf, NAME_MAX,
-        L"%-*.*ls" //wstring
-        "%*.*ls%-*s"   //size
-        "%-*.*ls"  //access time
+        L"%-*.*ls%*ls"
+        L"%*.*ls%*ls"
+        L"%*.*ls%*ls"
+        L"%*.*ls%*ls"
         , 
-        maxwidth, maxwidth, entries[i].ws,
-        maxwidth/2, maxwidth/2,  size_wstr, maxwidth/2, "",
-        maxwidth, maxwidth, timestr
+        WPRINT_CENTERED(entries[i].ws, (int)1.5*maxwidth),
+        WPRINT_CENTERED(L"temp", maxwidth),
+        WPRINT_CENTERED(size_wstr, maxwidth),
+        WPRINT_CENTERED(timestr, maxwidth)
         );
     list[i] = wcsdup(buf);
   }
@@ -696,7 +698,7 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
       case action_start: info->choice = START; ret = REFRESH_LIST; break; 
       case KEY_ENTER:
                     info->choice = top->data.selection.selection;
-                    if(info->info_entries[top->data.selection.selection].type == DT_DIR){
+                    if(S_IFDIR & info->info_entries[top->data.selection.selection].mode){
                       ret = REFRESH_LIST;
                     }
                     break;
@@ -747,14 +749,14 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
       case action_nav_back:
                 {
                   int rc = selction_wh_lazy_find_entry(top, L"..");
-                  if(rc != -1 && info->info_entries[rc].type == DT_DIR){
+                  if(rc != -1 && S_IFDIR & info->info_entries[rc].mode){
                     info->choice = rc;
                     ret = REFRESH_LIST;
                   }
                   break;
                 }
       case action_nav_forw:
-                  if(info->info_entries[top->data.selection.selection].type == DT_DIR){
+                  if(info->info_entries[top->data.selection.selection].mode & S_IFDIR){
                     info->choice = top->data.selection.selection;
                     ret = REFRESH_LIST;
                   }
