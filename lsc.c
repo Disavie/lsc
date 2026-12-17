@@ -130,6 +130,8 @@ static int search_loop(windowhandle **handles, size_t n, struct loop_info *info)
 static int action_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static void place_win_inside(windowhandle *win, windowhandle *parent);
 static void print_header(wchar_t *str, const struct col_widths widths);
+int rank(const void *p);
+int s_combined(const void *a, const void *b);
 
 
 //Pull these into nchelper
@@ -210,14 +212,7 @@ this_is_the_start:;
     swprintf(list[list_size].ws, NAME_MAX, L"%ls", went);
     list_size++;
   }
-  //Bring . and .. to the top
-  qsort(list, list_size, sizeof(*list), s_alphabetical);
-  //Bring directories to the top
-  qsort(list+2, list_size-2, sizeof(*list), s_type);
-  //Sort dirs by sortmethod, excluding . and ..
-  qsort(list + 2, directories_count - 2, sizeof(*list), sortmethod);
-  //Sort rest by sortmethod
-  qsort(list + directories_count, list_size - directories_count, sizeof(*list), sortmethod);
+  qsort(list, list_size, sizeof(*list), s_combined);
 
   initscr();
   //Just the display of whats in the selection box, this shadows the actual list 'list' 
@@ -459,12 +454,7 @@ int
 s_alphabetical(const void *a, const void *b){
   const wchar_t *wa = ((const entry_info_t *)a)->ws;
   const wchar_t *wb = ((const entry_info_t *)b)->ws;
-
-  //Dont include info bits in the total
-  size_t totala = sum_wcs(wa, wcslen(wa));
-  size_t totalb = sum_wcs(wb, wcslen(wb));
-
-  return (totala > totalb) - (totala < totalb);
+  return wcscmp(wa, wb);
 }
 int
 s_size(const void *a, const void *b){
@@ -475,16 +465,14 @@ s_size(const void *a, const void *b){
 }
 int
 s_type(const void *a, const void *b){
-  const uint32_t wa = ((const entry_info_t *)a)->mode;
-  const uint32_t wb = ((const entry_info_t *)b)->mode;
-
-  return (wa > wb) - (wa < wb);
-
+  const entry_info_t *ea = a, *eb = b;
+  return !!S_ISDIR(eb->mode) - !!S_ISDIR(ea->mode);
 }
 void
 stat_dirent(const struct dirent *restrict d, struct stat *restrict s){
   if(stat(d->d_name, s) == -1){
     perror("stat:");
+    fprintf(stderr, "%s\n", d->d_name);
   }
 }
 /* old */
@@ -967,4 +955,20 @@ ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const struct col_
   }
 
   return list;
+}
+int
+rank(const void *p) {
+    const entry_info_t *e = p;
+    if (wcscmp(e->ws, L"./") == 0)  return 0;
+    if (wcscmp(e->ws, L"../") == 0) return 1;
+    return 2;
+}
+int
+s_combined(const void *a, const void *b){
+  int r = rank(a) - rank(b);
+  if (r) return r;
+  r = s_type(a, b);
+  if (r) return r;
+  r = sortmethod(a, b);
+  return r ? r : s_alphabetical(a, b);   // tie-break by name
 }
