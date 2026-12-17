@@ -30,8 +30,10 @@ struct stat s;
 #define NOFOLLOW          UINT32_C(1)
 #define REVERSE           UINT32_C(1) << 1 //Nop
 #define DT_DIR		4
-#define TOP_WH  0
-#define SEARCH_WH 1
+#define TOP_WH           0
+#define SEARCH_WH        1
+#define HEADER_WH        2
+#define TOP_CONTAINER_WH 3
 //Overwrite ncurses OK
 #ifdef OK
 #undef OK
@@ -181,7 +183,7 @@ this_is_the_start:;
   
   entry_info_t list[LIST_MAX];
   size_t list_size = 0;
-  extra = wcslen(L"(d) rwxrwxrwx\t");
+  extra = wcslen(L"(d) rwxrwxrwx  ");
   size_t directories_count = 0;
   //Used for formatting later
   size_t longest_name_so_far_long_variable = 0;
@@ -197,7 +199,7 @@ this_is_the_start:;
       char bitstr[32] = {0};
       int written = m_bits2(s.st_mode, bitstr, 9);
       bits_to_perms(bitstr, 9);
-      swprintf(went, NAME_MAX, L"%s %s\t",
+      swprintf(went, NAME_MAX, L"%s %s  ",
           ent->d_type == DT_DIR ? "(d)" : "   ",
           bitstr
           );
@@ -236,17 +238,49 @@ this_is_the_start:;
   mousemask(ALL_MOUSE_EVENTS & ~REPORT_MOUSE_POSITION,NULL);
   refresh();
 
+
+  windowhandle top_container;
+  init_wh(&top_container, WH_CONTAINER2);
+  top_container.win = create_window(0, 0, LINES-3, COLS);
+  int topc_maxy, topc_maxx;
+  get_inside_size(&top_container, &topc_maxy, &topc_maxx);
+  int topc_y, topc_x;
+  get_inside_top_left_corner(&top_container, &topc_y, &topc_x);
+
+  windowhandle header;
+  init_wh(&header, WH_BUFFER);
+  header.win = create_window(topc_y, topc_x, 2, topc_maxx);
+  wattron(header.win, A_DIM);
+  header.border_type = BORDER_OFF;
+  header.flags &= ~(NCH_SCROLLABLE | NCH_XSCROLLABLE);
+  wchar_t wtarget[PATH_MAX];
+  mbstowcs(wtarget, target, PATH_MAX);
+#define HEADERSTRLEN 256
+  wchar_t headerstr[HEADERSTRLEN];
+  //Update to match ei_list_to_wcslf format
+  swprintf(headerstr, HEADERSTRLEN,
+        L"%-*.*ls" //wstring
+        "%*.*ls%-*s"   //size
+        "%-*.*ls"  //access time
+        , 
+        longest, longest, L"Name",
+        longest/2, longest/2,  L"Size", longest/2, "",
+        longest, longest, L"Date Last Accessed"
+      );
+  header.data.buffer.contents = (wchar_t *[]){wtarget, headerstr};
+  header.data.buffer.rmax = 2;
+  header.updater(&header);
+
+  int header_y, header_x;
+  get_bottom_left_corner(&header, &header_y, &header_x);
   windowhandle top;
   init_wh(&top, WH_SELECTION);
-  top.win = create_window(0,  0, LINES-3, COLS);
-  top.flags |=  NCH_SELECTION_WRAP | NCH_SHOW_TITLE;
-  top.border_type = BORDER_ON;
+  top.win = create_window(header_y, header_x, topc_maxy - 2, topc_maxx);
+  top.flags |=  NCH_SELECTION_WRAP;
+  top.border_type = BORDER_OFF;
   top.data.selection.entries = wcslist;
   top.data.selection.entries_count = list_size;
   top.title = L"";
-  wchar_t wtarget[PATH_MAX]; 
-  mbstowcs(wtarget, target, PATH_MAX);
-  top.title = wtarget;
   FILE *fd = fopen(cachefile, "a+");
   if(fd == NULL){
     perror("fopen");
@@ -259,12 +293,16 @@ this_is_the_start:;
   top.updater(&top);
 
 
+  windowhandle *leshandles[] = {&top, &header};
+  top_container.data.container2.children = leshandles;
+  top_container.data.container2.children_count = 2;
+
   windowhandle search;
   init_wh(&search, WH_INPUT);
   search.win = create_window(LINES-3,  0, 3, COLS);
-  search.border_type = BORDER_ON;
   search.data.input.default_text = "/ or ?";
   search.flags |= NCH_SHOW_CURSOR;
+
 
 
   windowhandle *handles[10];  //Shouldn't need more than 10
@@ -272,12 +310,12 @@ this_is_the_start:;
   handles[SEARCH_WH] = &search;
   size_t handles_len = 2;
   struct loop_info loopinf = {
-    .info_entries = list,
+    .info_entries   = list,
     .info_entries_n = list_size,
-    .target = target,
-    .mode = NAV,
-    .quit = NOP,
-    .choice = NONE,
+    .target         = target,
+    .mode           = NAV,
+    .quit           = NOP,
+    .choice         = NONE,
   };
 
 
@@ -355,6 +393,8 @@ this_is_the_start:;
 
   delete_wh(&search);
   delete_wh(&top);
+  delete_wh(&header);
+  delete_wh(&top_container);
   if(!loopinf.quit)
     goto this_is_the_start;
 
