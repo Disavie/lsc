@@ -197,7 +197,7 @@ this_is_the_start:;
   while((ent = readdir(target_d)) != NULL && list_size < LIST_MAX){
     struct stat s;
     stat_dirent(ent, &s);
-    list[list_size].time = s.st_atim.tv_sec;
+    list[list_size].time = s.st_ctim.tv_sec;
     list[list_size].mode = s.st_mode;
     list[list_size].size = s.st_size;
     wchar_t went[NAME_MAX] = {0};
@@ -213,7 +213,7 @@ this_is_the_start:;
   //Bring . and .. to the top
   qsort(list, list_size, sizeof(*list), s_alphabetical);
   //Bring directories to the top
-  qsort(list, list_size, sizeof(*list), s_type);
+  qsort(list+2, list_size+2, sizeof(*list), s_type);
   //Sort dirs by sortmethod, excluding . and ..
   qsort(list + 2, directories_count - 2, sizeof(*list), sortmethod);
   //Sort rest by sortmethod
