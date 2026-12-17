@@ -29,7 +29,6 @@ struct stat s;
 #define KEY_DEL 0x7F
 #define NOFOLLOW          UINT32_C(1)
 #define REVERSE           UINT32_C(1) << 1 //Nop
-#define DT_DIR		4
 #define TOP_WH           0
 #define SEARCH_WH        1
 #define INFO_WIN_WH      3
@@ -42,6 +41,9 @@ struct stat s;
 #define RIGHT_PADDED(wstr, width, margin)          \
     (width) - (margin), (width) - (margin), (wstr), \
     (margin), L""
+#define LEFT_PADDED(wstr, width) \
+  (width),(width), wstr\
+
 #define WPRINT_CENTERED(wstr, width) \
   RIGHT_PADDED(wstr, width, width/2)
 
@@ -53,7 +55,6 @@ typedef struct{
   uint32_t mode;
   long size;
 }entry_info_t;
-
 
 typedef enum{
   NAV,
@@ -81,8 +82,14 @@ typedef enum{
   ERROR         = -1,
   OK,
   REFRESH_LIST,
-
 }retvals;
+
+struct col_widths{
+  int name;
+  int perms;
+  int size;
+  int time;
+}col_widths;
 
 struct loop_info{
   mode_e mode;
@@ -108,7 +115,7 @@ static int s_time(const void *a, const void *b);
 static int s_size(const void *a, const void *b);
 static void stat_dirent(const struct dirent *restrict d, struct stat *restrict s);
 wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
-wchar_t ** ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const int maxwidth);
+wchar_t ** ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const struct col_widths widths);
 static void bits_to_perms(char *bitstr, size_t n);
 static void select_sel(void);  
 static int retrieve_last_idx_from_cache(FILE *fd, const char *target);
@@ -121,6 +128,7 @@ static int nav_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static int search_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static int action_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static void place_win_inside(windowhandle *win, windowhandle *parent);
+static void print_header(wchar_t *str, const struct col_widths widths);
 
 
 //Pull these into nchelper
@@ -184,7 +192,6 @@ this_is_the_start:;
   size_t list_size = 0;
   size_t directories_count = 0;
   //Used for formatting later
-  size_t longest_name_so_far_long_variable = 0;
 
   while((ent = readdir(target_d)) != NULL && list_size < LIST_MAX){
     struct stat s;
@@ -200,13 +207,6 @@ this_is_the_start:;
     }
     list[list_size].ws = calloc(wcslen(went) + 1, sizeof(wchar_t));
     swprintf(list[list_size].ws, NAME_MAX, L"%ls", went);
-
-
-
-    size_t len = wcslen(list[list_size].ws);
-    if(len > longest_name_so_far_long_variable)
-      longest_name_so_far_long_variable = len;
-
     list_size++;
   }
   //Bring . and .. to the top
@@ -220,8 +220,6 @@ this_is_the_start:;
 
   initscr();
   //Just the display of whats in the selection box, this shadows the actual list 'list' 
-  int longest = MAX(longest_name_so_far_long_variable, COLS/4);
-  wchar_t **wcslist = ei_list_to_wcslf(list, list_size, longest);
   closedir(target_d);
 
   noecho();
@@ -243,6 +241,18 @@ this_is_the_start:;
   int topc_y, topc_x;
   get_inside_top_left_corner(&top_container, &topc_y, &topc_x);
 
+  int longest = COLS/4;
+  
+  struct col_widths widths = {
+    .name  = topc_maxx/2,
+    .perms = 16,
+    .size  = 16,
+    .time  = topc_maxx - widths.name - widths.perms - widths.size,
+  };
+  wchar_t **wcslist = ei_list_to_wcslf(list, list_size, widths);
+
+
+
   windowhandle header;
   init_wh(&header, WH_BUFFER);
   header.win = create_window(topc_y, topc_x, 2, topc_maxx);
@@ -253,17 +263,7 @@ this_is_the_start:;
   mbstowcs(wtarget, target, PATH_MAX);
 #define HEADERSTRLEN 256
   wchar_t headerstr[HEADERSTRLEN];
-  swprintf(headerstr, HEADERSTRLEN,
-        L"%*.*ls%*ls"
-        L"%*.*ls%*ls"
-        L"%*.*ls%*ls"
-        L"%*.*ls%*ls"
-        , 
-        WPRINT_CENTERED(L"Name", (int)1.5*longest),
-        WPRINT_CENTERED(L"Permissions", longest),
-        WPRINT_CENTERED(L"Size", longest),
-        WPRINT_CENTERED(L"Date", longest)
-      );
+  print_header(headerstr, widths);
   header.data.buffer.contents = (wchar_t *[]){wtarget, headerstr};
   header.data.buffer.rmax = 2;
   header.updater(&header);
@@ -306,6 +306,7 @@ this_is_the_start:;
   windowhandle *handles[10];  //Shouldn't need more than 10
   handles[TOP_WH] = &top;
   handles[SEARCH_WH] = &search;
+  handles[HEADER_WH] = &header;
   handles[INFO_WIN_WH] = &info_win;
   size_t handles_len = 10;
   struct loop_info loopinf = {
@@ -357,6 +358,7 @@ this_is_the_start:;
       default:
         ;
     }
+
     switch(rc){
       case ERROR:
         break;
@@ -480,49 +482,6 @@ stat_dirent(const struct dirent *restrict d, struct stat *restrict s){
   if(stat(d->d_name, s) == -1){
     perror("stat:");
   }
-}
-/*
- * THIS DOES NOT SHADOW THE ORIGINAL LIST, NOW BOTH LISTS MUST BE FREED!
- * the order of the returned list WILL be the same as entries, so it should*
- * be safe to use wh.data.selection.selection to grab corresponding original
- * entry
- *
- * *i hope
- *
- * will print entries[i].ws then [fmt ...
- *
- */
-wchar_t **
-ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const int maxwidth){
-  wchar_t **list = calloc(n, sizeof(wchar_t *));
-  for(size_t i = 0; i < n; i++){
-    wchar_t buf[NAME_MAX] = {0};
-    wchar_t size_wstr[8];
-    char permmstr[9];
-    m_wto_human_readable(entries[i].size, size_wstr, 8);
-    m_bits2(entries[i].mode, permmstr, 9);
-    bits_to_perms(permmstr, 9);
-    
-#define TIMESTR_LEN 64
-    wchar_t timestr[TIMESTR_LEN];
-    struct tm tm;
-    localtime_r(&entries[i].time, &tm);
-    wcsftime(timestr, TIMESTR_LEN, L"%c", &tm);
-    swprintf(buf, NAME_MAX,
-        L"%-*.*ls"
-        L"%*.*s%*ls"
-        L"%*.*ls%*ls"
-        L"%*.*ls%*ls"
-        , 
-        maxwidth, maxwidth, entries[i].ws,
-        WPRINT_CENTERED(permmstr, maxwidth),
-        WPRINT_CENTERED(size_wstr, maxwidth),
-        WPRINT_CENTERED(timestr, maxwidth)
-        );
-    list[i] = wcsdup(buf);
-  }
-
-  return list;
 }
 /* old */
 /*
@@ -679,6 +638,7 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
   windowhandle *top      = handles[TOP_WH];
   windowhandle *search   = handles[SEARCH_WH];
   windowhandle *info_win = handles[INFO_WIN_WH];
+  windowhandle *header   = handles[HEADER_WH];
   int top_maxx, top_maxy;
   get_inside_size(top, &top_maxy, &top_maxx);
 
@@ -810,11 +770,11 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                   ret = REFRESH_LIST;
                   break;
       case KEY_F(2):
-                  sortmethod = s_time;
+                  sortmethod = s_size;
                   ret = REFRESH_LIST;
                   break;
       case KEY_F(3):
-                  sortmethod = s_size;
+                  sortmethod = s_time;
                   ret = REFRESH_LIST;
                   break;
       default:
@@ -923,7 +883,7 @@ action_loop(windowhandle **handles, size_t n, struct loop_info *info){
  *
  */
 void
-place_win_inside(windowhandle *win, windowhandle *parent){
+place_win_inside(windowhandle *restrict win, windowhandle * restrict parent){
   int piy, pix;
   int pby, pbx;
   int moy, mox;
@@ -936,4 +896,71 @@ place_win_inside(windowhandle *win, windowhandle *parent){
     placed_y = pby + parent->curs.y - moy;
 
   mvwin(win->win, placed_y, 1);
+}
+
+void
+print_header(wchar_t *header, const struct col_widths widths){
+  const wchar_t *name  = sortmethod == s_alphabetical ? L"*name" :L"name";
+  const wchar_t *perms = L"permissions";
+  const wchar_t *size  = sortmethod == s_size ? L"*size" : L"size";
+  const wchar_t *date  = sortmethod == s_time ? L"*date" : L"date";
+
+
+  swprintf(header, HEADERSTRLEN,
+        L"%-*.*ls"
+        L"%*.*ls"
+        L"%*.*ls"
+        L"%*.*ls"
+        , 
+        LEFT_PADDED(name,  widths.name),
+        LEFT_PADDED(perms, widths.perms),
+        LEFT_PADDED(size,  widths.size),
+        LEFT_PADDED(date,  widths.time) 
+      );
+
+}
+/*
+ * THIS DOES NOT SHADOW THE ORIGINAL LIST, NOW BOTH LISTS MUST BE FREED!
+ * the order of the returned list WILL be the same as entries, so it should*
+ * be safe to use wh.data.selection.selection to grab corresponding original
+ * entry
+ *
+ * *i hope
+ *
+ * will print entries[i].ws then [fmt ...
+ *
+ */
+wchar_t **
+ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const struct col_widths widths){
+  wchar_t **list = calloc(n, sizeof(wchar_t *));
+  for(size_t i = 0; i < n; i++){
+    wchar_t buf[NAME_MAX] = {0};
+    wchar_t size_wstr[8];
+    char permmstr[9];
+    m_wto_human_readable(entries[i].size, size_wstr, 8);
+    m_bits2(entries[i].mode, permmstr, 9);
+    bits_to_perms(permmstr, 9);
+    wchar_t wperms[100];
+    mbtowc(wperms, permmstr,9);
+    
+#define TIMESTR_LEN 64
+    wchar_t timestr[TIMESTR_LEN];
+    struct tm tm;
+    localtime_r(&entries[i].time, &tm);
+    wcsftime(timestr, TIMESTR_LEN, L"%c", &tm);
+    swprintf(buf, NAME_MAX,
+        L"%-*.*ls"
+        L"%*.*s"
+        L"%*.*ls"
+        L"%*.*ls"
+        , 
+        LEFT_PADDED(entries[i].ws, widths.name),
+        LEFT_PADDED(permmstr,      widths.perms),
+        LEFT_PADDED(size_wstr,     widths.size),
+        LEFT_PADDED(timestr,       widths.time)
+        );
+    list[i] = wcsdup(buf);
+  }
+
+  return list;
 }
