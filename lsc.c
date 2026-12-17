@@ -32,8 +32,8 @@ struct stat s;
 #define DT_DIR		4
 #define TOP_WH           0
 #define SEARCH_WH        1
+#define INFO_WIN_WH      3
 #define HEADER_WH        2
-#define TOP_CONTAINER_WH 3
 //Overwrite ncurses OK
 #ifdef OK
 #undef OK
@@ -114,8 +114,8 @@ static int _execvp(char *argv_0 , char **argv);
 static int nav_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static int search_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static int action_loop(windowhandle **handles, size_t n, struct loop_info *info);
-void to_human_readable(int size, char *dest);
-void wto_human_readable(int size, wchar_t *dest);
+static void place_win_inside(windowhandle *win, windowhandle *parent);
+
 
 //Pull these into nchelper
 void clear_input_wh(windowhandle *wh);
@@ -132,6 +132,7 @@ static size_t extra;
 static const char *home;
 static char cachefile[PATH_MAX];
 static char general_buffer[PATH_MAX];
+int (*sortmethod)(const void *, const void *) = s_time;
 
 int
 main(int argc, char **argv){
@@ -141,7 +142,6 @@ main(int argc, char **argv){
   const char *opts = "natrs";
   int opt;
   int flags = 0;
-  int (*sortmethod)(const void *, const void *) = s_time;
   /* Todo: opts */
 
   while((opt = getopt(argc, argv, opts)) != -1){
@@ -234,14 +234,18 @@ this_is_the_start:;
 
   noecho();
   cbreak();
+  keypad(stdscr, true);
   curs_set(1);
   mousemask(ALL_MOUSE_EVENTS & ~REPORT_MOUSE_POSITION,NULL);
   refresh();
 
 
+  //Complete dummy container that is purely being used for borders on the top section lol
   windowhandle top_container;
   init_wh(&top_container, WH_CONTAINER2);
   top_container.win = create_window(0, 0, LINES-3, COLS);
+  wrefresh(top_container.win);
+
   int topc_maxy, topc_maxx;
   get_inside_size(&top_container, &topc_maxy, &topc_maxx);
   int topc_y, topc_x;
@@ -293,22 +297,24 @@ this_is_the_start:;
   top.updater(&top);
 
 
-  windowhandle *leshandles[] = {&top, &header};
-  top_container.data.container2.children = leshandles;
-  top_container.data.container2.children_count = 2;
-
   windowhandle search;
   init_wh(&search, WH_INPUT);
   search.win = create_window(LINES-3,  0, 3, COLS);
   search.data.input.default_text = "/ or ?";
   search.flags |= NCH_SHOW_CURSOR;
 
+  windowhandle info_win;
+  init_wh(&info_win, WH_BUFFER);
+  info_win.flags &= ~(NCH_SCROLLABLE | NCH_XSCROLLABLE | NCH_IS_VISIBLE);
+  info_win.win = create_window(0, 0, LINES/3, COLS/4);
+  info_win.data.buffer.rmax = 0;
 
 
   windowhandle *handles[10];  //Shouldn't need more than 10
   handles[TOP_WH] = &top;
   handles[SEARCH_WH] = &search;
-  size_t handles_len = 2;
+  handles[INFO_WIN_WH] = &info_win;
+  size_t handles_len = 10;
   struct loop_info loopinf = {
     .info_entries   = list,
     .info_entries_n = list_size,
@@ -324,7 +330,8 @@ this_is_the_start:;
   while(!done){
 
     for(size_t i = 0; i < handles_len; i++){
-      handles[i]->updater(handles[i]);
+      if(handles[i] != NULL)
+        handles[i]->updater(handles[i]);
     }
     if(loopinf.mode == SEARCH  && strlen(search.data.input.input) == 0)
       search.data.input.default_text = "<esc>";
@@ -339,6 +346,7 @@ this_is_the_start:;
       clear_input_wh(&search);
       loopinf.mode = NAV;
     }
+    handles[INFO_WIN_WH]->flags &= ~NCH_IS_VISIBLE;
 
     loopinf.ch = ch;
     switch(loopinf.mode){
@@ -392,9 +400,9 @@ this_is_the_start:;
   free(wcslist);
 
   delete_wh(&search);
+  delete_wh(&top_container); //Should 
   delete_wh(&top);
   delete_wh(&header);
-  delete_wh(&top_container);
   if(!loopinf.quit)
     goto this_is_the_start;
 
@@ -464,7 +472,7 @@ s_size(const void *a, const void *b){
   const uint32_t wa = ((const entry_info_t *)a)->size;
   const uint32_t wb = ((const entry_info_t *)b)->size;
 
-  return (wa > wb) - (wa < wb);
+  return (wa < wb) - (wa > wb);
 }
 int
 s_type(const void *a, const void *b){
@@ -669,8 +677,9 @@ write_str_to_input_wh(windowhandle *wh, const char *str){
 int
 nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
   char sels[PATH_MAX];
-  windowhandle *top    = handles[TOP_WH];
-  windowhandle *search = handles[SEARCH_WH];
+  windowhandle *top      = handles[TOP_WH];
+  windowhandle *search   = handles[SEARCH_WH];
+  windowhandle *info_win = handles[INFO_WIN_WH];
   int top_maxx, top_maxy;
   get_inside_size(top, &top_maxy, &top_maxx);
 
@@ -759,6 +768,11 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                     ret = REFRESH_LIST;
                   }
                   break;
+      case action_show_info:
+                  info_win->flags |= NCH_IS_VISIBLE;
+                  place_win_inside(info_win, top);
+                  ret = OK;
+                  break;
       case action_open_editor:
                   {
                   char *ed = getenv("EDITOR");
@@ -794,6 +808,18 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                   }
                   break;
                   }
+      case KEY_F(1):
+                  sortmethod = s_alphabetical;
+                  ret = REFRESH_LIST;
+                  break;
+      case KEY_F(2):
+                  sortmethod = s_time;
+                  ret = REFRESH_LIST;
+                  break;
+      case KEY_F(3):
+                  sortmethod = s_size;
+                  ret = REFRESH_LIST;
+                  break;
       default:
                   ;
     }
@@ -887,4 +913,30 @@ action_loop(windowhandle **handles, size_t n, struct loop_info *info){
       }
   }
   return ret;
+}
+
+
+/*
+ * @win    windowhandle being placed
+ * @parent win gets placed inside me
+ *
+ * Will attempt to place this (x-locked for now) inside parent at the current
+ * parent curs.y value. If this is too 
+ *
+ *
+ */
+void
+place_win_inside(windowhandle *win, windowhandle *parent){
+  int piy, pix;
+  int pby, pbx;
+  int moy, mox;
+  getmaxyx(win->win, moy, mox);
+  getbegyx(parent->win, pby, pbx);
+  get_inside_size(parent, &piy, &pix);
+  //Try to place beneath current line
+  int placed_y = parent->curs.y + pby + 1;
+  if(placed_y + moy > pby + piy)
+    placed_y = pby + parent->curs.y - moy;
+
+  mvwin(win->win, placed_y, 1);
 }

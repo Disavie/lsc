@@ -11,6 +11,7 @@
 #define action_start            '-'
 #define action_home             '~'
 #define action_open_editor      'e'
+#define action_show_info        'i'
 
 
 #endif

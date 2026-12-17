@@ -11,6 +11,8 @@
 - new dir                       D
 - go to home                    ~
 - go to original dir            -
+- change sort method            f1 f2 f3
+- open info window              i
 ```
 
 
@@ -34,8 +36,8 @@
 +   [x] nav forward and backward with h/l like lf
 +   [?] config *sort of done for now
     - eventually pull into a parsed file instead of a compiled eader lol
-+   [ ] show more info about current file in a floating window
-+   [ ] put errors in a popup instead of on command line
++   [ ] [WIP] show more info about current file in a floating window
++   [ ] [WIP] put errors in a popup instead of on command line
 +   [ ] make commands
 +   [x] pull switches into mode-specific switches instead of 1 huge one
 + ~~[ ] attempt to show contents of current selction (preview file or show children)~~
