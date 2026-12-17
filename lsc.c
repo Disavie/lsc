@@ -498,20 +498,24 @@ ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const int maxwidt
   for(size_t i = 0; i < n; i++){
     wchar_t buf[NAME_MAX] = {0};
     wchar_t size_wstr[8];
+    char permmstr[9];
     m_wto_human_readable(entries[i].size, size_wstr, 8);
+    m_bits2(entries[i].mode, permmstr, 9);
+    bits_to_perms(permmstr, 9);
+    
 #define TIMESTR_LEN 64
     wchar_t timestr[TIMESTR_LEN];
     struct tm tm;
     localtime_r(&entries[i].time, &tm);
     wcsftime(timestr, TIMESTR_LEN, L"%c", &tm);
     swprintf(buf, NAME_MAX,
-        L"%-*.*ls%*ls"
-        L"%*.*ls%*ls"
+        L"%-*.*ls"
+        L"%*.*s%*ls"
         L"%*.*ls%*ls"
         L"%*.*ls%*ls"
         , 
-        WPRINT_CENTERED(entries[i].ws, (int)1.5*maxwidth),
-        WPRINT_CENTERED(L"temp", maxwidth),
+        maxwidth, maxwidth, entries[i].ws,
+        WPRINT_CENTERED(permmstr, maxwidth),
         WPRINT_CENTERED(size_wstr, maxwidth),
         WPRINT_CENTERED(timestr, maxwidth)
         );
