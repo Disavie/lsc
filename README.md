@@ -25,20 +25,21 @@
 2. source lsc.sh in your .bashrc .zshrc etc..
 
 # Future
-    [x] sort by directories at the top
-    [x] sort by most recent
-    [x] add / and ? to search
-    [ ] interop with $EDITOR
-    [?] add move, cut, delete commands *add cut
-    -> delete doesnt let you delete dir with items in it, at a confirm rm -rf option?
-    [x] nav forward and backward with h/l like lf
-    [?] config *sort of done for now
-    [ ] show more info about current file in a floating window
-    [ ] put errors in a popup instead of on command line
-    [ ] make commands
-    [ ] pull switches into mode-specific switches instead of 1 huge one
-    [ ] attempt to show contents of current selction (preview file or show children)
-    [ ] add group move (and rename?)
++   [x] sort by directories at the top
++   [x] sort by most recent
++   [x] add / and ? to search
++   [x] interop with $EDITOR
++   [?] add move, cut, delete commands *add cut
+    - delete doesnt let you delete dir with items in it, at a confirm rm -rf option?
++   [x] nav forward and backward with h/l like lf
++   [?] config *sort of done for now
+    - eventually pull into a parsed file instead of a compiled eader lol
++   [ ] show more info about current file in a floating window
++   [ ] put errors in a popup instead of on command line
++   [ ] make commands
++   [x] pull switches into mode-specific switches instead of 1 huge one
++ ~~[ ] attempt to show contents of current selction (preview file or show children)~~
++   [ ] add group move (and rename?)
 
 
 
