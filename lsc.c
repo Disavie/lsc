@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 //debug saftey, return -1 on all filesystem edit commands
 #define __DISABLE_FS_EDIT
+#undef __DISABLE_FS_EDIT
 
 #include <time.h>
 #include <stdint.h>
@@ -17,6 +18,8 @@
 #include <sys/stat.h>
 #include <sys/param.h>
 #include <errno.h>
+#include <sys/wait.h>
+struct stat s;
 
 #include <nchelper.h>
 #include <mutil.h>
@@ -105,6 +108,7 @@ static int update_cache(const char *target, int idx);
 static int _rename(int n, char **argv);
 static int _mkdir(int n, char **argv);
 static int _create(int n, char **argv);
+static int _execvp(char *argv_0 , char **argv);
 static int nav_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static int search_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static int action_loop(windowhandle **handles, size_t n, struct loop_info *info);
@@ -562,17 +566,22 @@ update_cache(const char *target, int idx){
 }
 
 #ifdef __DISABLE_FS_EDIT
-int _rename(int argc, char **argv){ return -1; }
-int _mkdir(int n, char **argv)    { return -1; }
-int _create(int n, char **argv)   { return -1; }
-int _remove(int argc, char **argv){ return -1; }
+int _rename(int argc, char **argv)      { return -1; }
+int _mkdir(int n, char **argv)          { return -1; }
+int _create(int n, char **argv)         { return -1; }
+int _remove(int argc, char **argv)      { return -1; }
+int _execvp(char * argv_0, char **argv) { return -1; }
 #else
+int
+_execvp(char * argv_0, char **argv) {
+  return execvp(argv_0, argv);
+}
 int
 _remove(int argc, char **argv){
   assert(argc == 1);
-  char *path = argv[1];
-  remove(path);
-  return 0;
+  char *path = argv[0];
+  return remove(path);
+  //return 0;
 }
 int
 _rename(int argc, char **argv){
@@ -651,7 +660,7 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                     break;
       case action_delete:
                     {
-                      wcstombs(sels, top->data.selection.entries[top->data.selection.selection] + extra, PATH_MAX);
+                      wcstombs(sels, info->info_entries[top->data.selection.selection].ws + extra, PATH_MAX);
                       char *sels_rp = realpath(sels, NULL);
                       int rc = _remove(1, &sels_rp); 
                       if(rc == -1){
@@ -710,6 +719,41 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                     ret = REFRESH_LIST;
                   }
                   break;
+      case action_open_editor:
+                  {
+                  char *ed = getenv("EDITOR");
+                  if(ed == NULL){
+                    ret = ERROR;
+                  }else{
+                    memset(general_buffer, 0, sizeof(general_buffer));
+                    wcstombs(general_buffer, info->info_entries[top->data.selection.selection].ws + extra, PATH_MAX);
+                    def_prog_mode();
+                    endwin();
+                    pid_t pid = fork();
+                    if(pid == 0){ //child
+                      char *argv[] = {
+                        ed,
+                        general_buffer,
+                        NULL,
+                      };
+                      int rc = _execvp(argv[0], argv);
+                      if(rc == -1){
+                        perror("execvp");
+                        exit(0);
+                      }
+                    }
+                    int st;
+                    wait(&st);
+                    if(!WIFEXITED(st) || WEXITSTATUS(st)){
+                      fprintf(stderr, "editor failed, status 0x%x\n", st);
+                      exit(1);
+                    }
+                    reset_prog_mode();
+                    refresh();
+                    ret = REFRESH_LIST;
+                  }
+                  break;
+                  }
       default:
                   ;
     }
