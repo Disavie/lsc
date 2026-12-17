@@ -29,10 +29,11 @@ struct stat s;
 #define KEY_DEL 0x7F
 #define NOFOLLOW          UINT32_C(1)
 #define REVERSE           UINT32_C(1) << 1 //Nop
-#define TOP_WH           0
-#define SEARCH_WH        1
-#define INFO_WIN_WH      3
-#define HEADER_WH        2
+#define TOP_CONTAINER_WH 0
+#define TOP_WH           1
+#define SEARCH_WH        2
+#define HEADER_WH        3
+#define INFO_WIN_WH      4
 //Overwrite ncurses OK
 #ifdef OK
 #undef OK
@@ -231,6 +232,7 @@ this_is_the_start:;
 
 
   //Complete dummy container that is purely being used for borders on the top section lol
+  //To do, fix the container updater so its safe with no children
   windowhandle top_container;
   init_wh(&top_container, WH_CONTAINER2);
   top_container.win = create_window(0, 0, LINES-3, COLS);
@@ -304,6 +306,7 @@ this_is_the_start:;
 
 
   windowhandle *handles[10];  //Shouldn't need more than 10
+  handles[TOP_CONTAINER_WH] = &top_container;
   handles[TOP_WH] = &top;
   handles[SEARCH_WH] = &search;
   handles[HEADER_WH] = &header;
@@ -324,8 +327,9 @@ this_is_the_start:;
   while(!done){
 
     for(size_t i = 0; i < handles_len; i++){
-      if(handles[i] != NULL)
+      if(handles[i] != NULL){
         handles[i]->updater(handles[i]);
+      }
     }
     if(loopinf.mode == SEARCH  && strlen(search.data.input.input) == 0)
       search.data.input.default_text = "<esc>";
