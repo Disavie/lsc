@@ -213,7 +213,7 @@ this_is_the_start:;
   //Bring . and .. to the top
   qsort(list, list_size, sizeof(*list), s_alphabetical);
   //Bring directories to the top
-  qsort(list+2, list_size+2, sizeof(*list), s_type);
+  qsort(list+2, list_size-2, sizeof(*list), s_type);
   //Sort dirs by sortmethod, excluding . and ..
   qsort(list + 2, directories_count - 2, sizeof(*list), sortmethod);
   //Sort rest by sortmethod
