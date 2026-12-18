@@ -207,12 +207,15 @@ main(int argc, char **argv){
         handles[i]->updater(handles[i]);
       }
     }
-    if(loopinf.mode != NAV) wh_focus(&search);
     /*stupid putting this here but idc for now its my program who si gonna
      * stop me?
      */
     mvwchgat(header.win, 1, 0, -1,  A_UNDERLINE |A_BOLD | A_DIM, 0, NULL);
     wnoutrefresh(header.win);
+    if(loopinf.mode != NAV) {
+      //wmove(search.win, search.curs.y, search.curs.x);
+      wh_focus(&search);
+    }
     doupdate();
     int ch = getch();
     if(ch == CTRL_C){
@@ -703,6 +706,7 @@ search_loop(windowhandle **handles, size_t n, struct loop_info *info){
       break;
     case KEY_ENTER:
       info->mode = NAV;
+      clear_input_wh(search);
       break;
     default:
       {
