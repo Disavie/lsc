@@ -22,87 +22,7 @@
 #include <nchelper.h>
 #include <mutil.h>
 #include "lsc.h"
-#define OUTFILE "/tmp/lsc.out"
-#define CACHEFILE "/.cache/lsc_startat"
-#define KEY_DEL 0x7F
-#define NOFOLLOW          UINT32_C(1)
-#define REVERSE           UINT32_C(1) << 1 //Nop
-#define TOP_CONTAINER_WH 0
-#define TOP_WH           1
-#define SEARCH_WH        2
-#define HEADER_WH        3
-#define INFO_WIN_WH      4
-//Overwrite ncurses OK
-#ifdef OK
-#undef OK
-#endif
 
-#define RIGHT_PADDED(wstr, width, margin)          \
-    (width) - (margin), (width) - (margin), (wstr), \
-    (margin), L""
-#define LEFT_PADDED(wstr, width) \
-  (width),(width), wstr\
-
-#define WPRINT_CENTERED(wstr, width) \
-  RIGHT_PADDED(wstr, width, width/2)
-
-
-typedef struct{
-  wchar_t *ws;
-  long time;
-  wchar_t *wcsmode;
-  uint32_t mode;
-  long size;
-}entry_info_t;
-
-typedef enum{
-  NAV,
-  SEARCH,
-  ACTION,
-  MSG,
-  ERR_MSG,
-}mode_e;
-
-//Quittype
-enum{
-  NOP = 0,
-  QUIT,
-  FORCE_QUIT,
-};
-
-typedef enum{
-  START = -3,
-  HOME  = -2,
-  NONE  = -1,
-  NORMAL=  0,
-}choice_types_e;
-
-typedef enum{
-  ERROR         = -1,
-  OK,
-  REFRESH_LIST,
-  SORT_LIST,
-}retvals;
-
-struct col_widths{
-  int name;
-  int perms;
-  int size;
-  int time;
-}col_widths;
-
-struct loop_info{
-  mode_e mode;
-  entry_info_t *info_entries;
-  size_t info_entries_n;
-  char *target;
-  int ch;
-  int choice;
-  int quit; 
-  int (*action)(int , char **); 
-  char *action_argv[8]; 
-  int action_argc; 
-};
 
 
 int match_selection_to_search(const wchar_t *srch, const selection_wh_data *data);
@@ -113,6 +33,7 @@ static int s_alphabetical(const void *a, const void *b);
 static int s_type(const void *a, const void *b);
 static int s_time(const void *a, const void *b);
 static int s_size(const void *a, const void *b);
+static int s_combined(const void *a, const void *b);
 static void stat_dirent(const struct dirent *restrict d, struct stat *restrict s);
 wchar_t ** ei_list_to_wcsl(const entry_info_t * entries, const size_t n);
 wchar_t ** ei_list_to_wcslf(const entry_info_t * entries, const size_t n, const struct col_widths widths);
@@ -129,9 +50,9 @@ static int search_loop(windowhandle **handles, size_t n, struct loop_info *info)
 static int action_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static void place_win_inside(windowhandle *win, windowhandle *parent);
 static void print_header(wchar_t *str, const struct col_widths widths);
-int rank(const void *p);
-int s_combined(const void *a, const void *b);
-
+static int rank(const void *p);
+static wchar_t ** rebuild_selection_entries(wchar_t **wlist, entry_info_t *entries, size_t n, struct col_widths widths);
+static struct dir_contents_stats index_dir(entry_info_t *list, size_t n, const char *path);
 
 //Pull these into nchelper
 void clear_input_wh(windowhandle *wh);
@@ -184,48 +105,16 @@ main(int argc, char **argv){
 
 this_is_the_start:;
   chdir(target);
-  DIR *target_d = opendir(target);
-  struct dirent *ent;
 #define LIST_MAX 512 // psycho is you have more than this many files in a directory
   
   
   entry_info_t list[LIST_MAX];
-  size_t list_size = 0;
-  size_t directories_count = 0;
-  //Used for formatting later
-
-  while((ent = readdir(target_d)) != NULL && list_size < LIST_MAX){
-    struct stat s;
-    stat_dirent(ent, &s);
-    list[list_size].time = s.st_ctim.tv_sec;
-    list[list_size].mode = s.st_mode;
-    list[list_size].size = s.st_size;
-    wchar_t went[NAME_MAX] = {0};
-    mbstowcs(went, ent->d_name, NAME_MAX);
-    if(S_IFDIR & s.st_mode){
-      directories_count++;
-      swprintf(went + wcslen(went), NAME_MAX, L"/");
-    }
-    list[list_size].ws = calloc(wcslen(went) + 1, sizeof(wchar_t));
-    swprintf(list[list_size].ws, NAME_MAX, L"%ls", went);
-    list_size++;
-  }
+  struct dir_contents_stats s = index_dir(list, LIST_MAX, target);
+  int list_size = s.count;
   qsort(list, list_size, sizeof(*list), s_combined);
 
-  initscr();
-  //Just the display of whats in the selection box, this shadows the actual list 'list' 
-  closedir(target_d);
-
-  noecho();
-  cbreak();
-  keypad(stdscr, true);
-  curs_set(1);
-  mousemask(ALL_MOUSE_EVENTS & ~REPORT_MOUSE_POSITION,NULL);
-  refresh();
-
-
+  curses_setup();
   //Complete dummy container that is purely being used for borders on the top section lol
-  //To do, fix the container updater so its safe with no children
   windowhandle top_container;
   init_wh(&top_container, WH_CONTAINER2);
   top_container.win = create_window(0, 0, LINES-3, COLS);
@@ -236,8 +125,8 @@ this_is_the_start:;
   int topc_y, topc_x;
   get_inside_top_left_corner(&top_container, &topc_y, &topc_x);
 
-  int longest = COLS/4;
   
+  int longest = COLS/4;
   struct col_widths widths = {
     .name  = topc_maxx/2,
     .perms = 16,
@@ -245,7 +134,6 @@ this_is_the_start:;
     .time  = topc_maxx - widths.name - widths.perms - widths.size,
   };
   wchar_t **wcslist = ei_list_to_wcslf(list, list_size, widths);
-
 
 
   windowhandle header;
@@ -280,8 +168,7 @@ this_is_the_start:;
   }
   int idx = retrieve_last_idx_from_cache(fd,target);
   fclose(fd);
-  if(idx >= 0)
-    change_selection(&top, idx);
+  if(idx >= 0) change_selection(&top, idx);
   top.updater(&top);
 
 
@@ -294,7 +181,7 @@ this_is_the_start:;
   windowhandle info_win;
   init_wh(&info_win, WH_BUFFER);
   info_win.flags &= ~(NCH_SCROLLABLE | NCH_XSCROLLABLE | NCH_IS_VISIBLE);
-  info_win.win = create_window(0, 0, LINES/3, COLS/4);
+  info_win.win = create_window(0, 0, LINES/2, COLS/2);
   info_win.data.buffer.rmax = 0;
 
 
@@ -324,8 +211,6 @@ this_is_the_start:;
         handles[i]->updater(handles[i]);
       }
     }
-    if(loopinf.mode == SEARCH  && strlen(search.data.input.input) == 0)
-      search.data.input.default_text = "<esc>";
     if(loopinf.mode != NAV) wh_focus(&search);
     /*stupid putting this here but idc for now its my program who si gonna
      * stop me?
@@ -368,12 +253,7 @@ this_is_the_start:;
         done = 1;
         break;
       case SORT_LIST:
-        qsort(list, list_size, sizeof(*list), s_combined);
-        for(size_t i = 0; i < list_size; i++){
-          free(wcslist[i]);
-        }
-        free(wcslist);
-        wcslist = ei_list_to_wcslf(list, list_size, widths);
+        wcslist = rebuild_selection_entries(wcslist, list, list_size, widths);
         handles[TOP_WH]->data.selection.entries = wcslist;
         print_header(handles[HEADER_WH]->data.buffer.contents[1], widths);
         break;
@@ -513,7 +393,6 @@ bits_to_perms(char *bitstr, size_t n){
     bitstr[i] = bitstr[i] == '1' ? replace : unset;
   }
 }
-static void select_sel(void){}  
 int
 retrieve_last_idx_from_cache(FILE *fd, const char *target){
   char line[PATH_MAX] = {0};
@@ -793,6 +672,9 @@ search_loop(windowhandle **handles, size_t n, struct loop_info *info){
   windowhandle *top    = handles[TOP_WH];
   windowhandle *search = handles[SEARCH_WH];
   int ret = 0;
+  if(strlen(search->data.input.input) == 0)
+    search->data.input.default_text = "<esc>";
+
   switch(info->ch){
     case KEY_ESCAPE: 
       info->mode = NAV;
@@ -985,4 +867,54 @@ s_combined(const void *a, const void *b){
   if (r) return r;
   r = sortmethod(a, b);
   return r ? r : s_alphabetical(a, b);   // tie-break by name
+}
+/*
+ * Frees each entry in *wlist
+ * Sorts entries
+ * Rebuilds formatted wlist
+ * wlist and entries should be the same size(length)
+ */
+wchar_t **
+rebuild_selection_entries(wchar_t **wlist, entry_info_t *entries, size_t n, struct col_widths widths){
+
+  qsort(entries, n, sizeof(*entries), s_combined);
+  for(size_t i = 0; i < n; i++){
+    free(wlist[i]);
+  }
+  free(wlist);
+  wlist = ei_list_to_wcslf(entries, n, widths);
+  return wlist;
+
+}
+struct dir_contents_stats
+index_dir(entry_info_t *list, size_t n, const char *path){
+
+  DIR *target_d = opendir(path);
+  struct dirent *ent;
+  size_t list_size = 0;
+  size_t directories_count = 0;
+  //Used for formatting later
+
+  while((ent = readdir(target_d)) != NULL && list_size < LIST_MAX){
+    struct stat s;
+    stat_dirent(ent, &s);
+    list[list_size].time = s.st_ctim.tv_sec;
+    list[list_size].mode = s.st_mode;
+    list[list_size].size = s.st_size;
+    wchar_t went[NAME_MAX] = {0};
+    mbstowcs(went, ent->d_name, NAME_MAX);
+    if(S_IFDIR & s.st_mode){
+      directories_count++;
+      swprintf(went + wcslen(went), NAME_MAX, L"/");
+    }
+    list[list_size].ws = calloc(wcslen(went) + 1, sizeof(wchar_t));
+    swprintf(list[list_size].ws, NAME_MAX, L"%ls", went);
+    list_size++;
+  }
+  closedir(target_d);
+  struct dir_contents_stats s = {
+    .count = list_size,
+    .dir_count = directories_count,
+  };
+  return s;
 }
