@@ -28,7 +28,6 @@
 int match_selection_to_search(const wchar_t *srch, const selection_wh_data *data);
 size_t sum_wcs(const wchar_t *ws, size_t n);
 void change_selection(windowhandle *wh, const int index);
-/* To Do: add more sort methods */
 static int s_alphabetical(const void *a, const void *b);
 static int s_type(const void *a, const void *b);
 static int s_time(const void *a, const void *b);
@@ -103,11 +102,8 @@ main(int argc, char **argv){
   }
   char *starting_dir = strdup(target);
 
-this_is_the_start:;
   chdir(target);
 #define LIST_MAX 512 // psycho is you have more than this many files in a directory
-  
-  
   entry_info_t list[LIST_MAX];
   struct dir_contents_stats s = index_dir(list, LIST_MAX, target);
   int list_size = s.count;
@@ -250,7 +246,35 @@ this_is_the_start:;
       case ERROR:
         break;
       case REFRESH_LIST:
-        done = 1;
+        /*TODO make this way less ugly and shitty */
+        if(loopinf.choice != NONE){
+          /* go into dir */
+          update_cache(loopinf.target, loopinf.choice);
+          char dir[PATH_MAX] = {0};
+          memset(loopinf.target, 0, sizeof(target)); //ehh... this looks weird because im resetting loopinf target but the original target knows the size
+          if(loopinf.choice == HOME){ //Special case to go to home;
+            strcpy(loopinf.target, home);
+          }else if(loopinf.choice == START){ //Special case to go to original dir;
+            strcpy(loopinf.target, starting_dir);
+          }else{
+            wcstombs(dir, list[loopinf.choice].ws, PATH_MAX);
+            realpath(dir, dir);
+            strcpy(loopinf.target, dir);
+          }
+        }
+        for(size_t i = 0; i < list_size; i++){
+          free(wcslist[i]);
+          free(list[i].ws);
+        }
+        free(wcslist);
+        chdir(target);
+        s = index_dir(list, LIST_MAX, target);
+        list_size = s.count;
+        qsort(list, list_size, sizeof(*list), s_combined);
+        wcslist = ei_list_to_wcslf(list, list_size, widths);
+        top.data.selection.entries = wcslist;
+        top.data.selection.entries_count = list_size;
+        loopinf.info_entries_n = list_size;
         break;
       case SORT_LIST:
         wcslist = rebuild_selection_entries(wcslist, list, list_size, widths);
@@ -264,34 +288,17 @@ this_is_the_start:;
       done = 1;
   }
 
-  if(loopinf.choice != NONE){
-
-    update_cache(loopinf.target, loopinf.choice);
-    char dir[PATH_MAX] = {0};
-    memset(loopinf.target, 0, sizeof(target)); //ehh... this looks weird because im resetting loopinf target but the original target knows the size
-    if(loopinf.choice == HOME){ //Special case to go to home;
-      strcpy(loopinf.target, getenv("HOME"));
-    }else if(loopinf.choice == START){ //Special case to go to original dir;
-      strcpy(loopinf.target, starting_dir);
-    }else{
-      wcstombs(dir, list[loopinf.choice].ws, PATH_MAX);
-      realpath(dir, dir);
-      strcpy(loopinf.target, dir);
-    }
-  }
 
   for(size_t i = 0; i < list_size; i++){
     free(wcslist[i]);
     free(list[i].ws);
   }
   free(wcslist);
-
   delete_wh(&search);
   delete_wh(&top_container); //Should 
   delete_wh(&top);
   delete_wh(&header);
-  if(!loopinf.quit)
-    goto this_is_the_start;
+  delete_wh(&info_win);
 
   FILE * f = fopen(OUTFILE, "w");
   if((flags & NOFOLLOW) != 0){
