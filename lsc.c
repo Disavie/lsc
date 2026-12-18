@@ -47,6 +47,7 @@ static int _execvp(char *argv_0 , char **argv);
 static int nav_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static int search_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static int action_loop(windowhandle **handles, size_t n, struct loop_info *info);
+static int edit_path_loop(windowhandle **handles, size_t n, struct loop_info *info);
 static void place_win_inside(windowhandle *win, windowhandle *parent);
 static void print_header(wchar_t *str, const struct col_widths widths);
 static int rank(const void *p);
@@ -131,10 +132,17 @@ main(int argc, char **argv){
   };
   wchar_t **wcslist = ei_list_to_wcslf(list, list_size, widths);
 
+  windowhandle path_bar;
+  init_wh(&path_bar, WH_INPUT);
+  path_bar.win = create_window(topc_y,  topc_x, 1, topc_maxx);
+  path_bar.data.input.default_text = target;
+  path_bar.border_type = BORDER_OFF;
+  path_bar.flags |= NCH_SHOW_CURSOR;
+
 
   windowhandle header;
   init_wh(&header, WH_BUFFER);
-  header.win = create_window(topc_y, topc_x, 2, topc_maxx);
+  header.win = create_window(topc_y + 1, topc_x, 1, topc_maxx);
   wattron(header.win, A_DIM);
   header.border_type = BORDER_OFF;
   header.flags &= ~(NCH_SCROLLABLE | NCH_XSCROLLABLE);
@@ -143,8 +151,8 @@ main(int argc, char **argv){
 #define HEADERSTRLEN 256
   wchar_t headerstr[HEADERSTRLEN];
   print_header(headerstr, widths);
-  header.data.buffer.contents = (wchar_t *[]){wtarget, headerstr};
-  header.data.buffer.rmax = 2;
+  header.data.buffer.contents = (wchar_t *[]){headerstr};
+  header.data.buffer.rmax = 1;
   header.updater(&header);
 
   int header_y, header_x;
@@ -181,12 +189,14 @@ main(int argc, char **argv){
   info_win.data.buffer.rmax = 0;
 
 
+
   windowhandle *handles[10];  //Shouldn't need more than 10
   handles[TOP_CONTAINER_WH] = &top_container;
   handles[TOP_WH] = &top;
   handles[SEARCH_WH] = &search;
   handles[HEADER_WH] = &header;
   handles[INFO_WIN_WH] = &info_win;
+  handles[PATH_BAR_WH] = &path_bar;
   size_t handles_len = 10;
   struct loop_info loopinf = {
     .info_entries   = list,
@@ -210,11 +220,17 @@ main(int argc, char **argv){
     /*stupid putting this here but idc for now its my program who si gonna
      * stop me?
      */
-    mvwchgat(header.win, 1, 0, -1,  A_UNDERLINE |A_BOLD | A_DIM, 0, NULL);
+    mvwchgat(header.win, 0, 0, -1,  A_UNDERLINE |A_BOLD | A_DIM, 0, NULL);
     wnoutrefresh(header.win);
-    if(loopinf.mode != NAV) {
-      //wmove(search.win, search.curs.y, search.curs.x);
-      wh_focus(&search);
+    switch(loopinf.mode){
+      case SEARCH:
+      case ACTION:
+        wh_focus(&search);
+        break;
+      case EDIT_PATH:
+        wh_focus(&path_bar);
+        break;
+      default:;
     }
     doupdate();
     int ch = getch();
@@ -239,7 +255,8 @@ main(int argc, char **argv){
       case ACTION:
         rc = action_loop(handles, handles_len, &loopinf);
         break;
-      case MSG:
+      case EDIT_PATH:
+        rc = edit_path_loop(handles, handles_len, &loopinf);
         break;
       default:
         ;
@@ -265,12 +282,25 @@ main(int argc, char **argv){
             strcpy(loopinf.target, dir);
           }
         }
+        rc = chdir(target);
+        if(rc == -1){
+          char *failed_target = strdup(target);
+          memset(target, 0, sizeof(target));
+          strcpy(target, general_buffer);
+          loopinf.mode = ERR_MSG;
+          clear_input_wh(&search);
+          char *e = strerror(errno);
+          memset(general_buffer, 0, sizeof(general_buffer));
+          snprintf(general_buffer, PATH_MAX, "unable to switch to \'%s\': %s", failed_target, e);
+          free(failed_target);
+          write_str_to_input_wh(&search, general_buffer);
+          break;
+        }
         for(size_t i = 0; i < list_size; i++){
           free(wcslist[i]);
           free(list[i].ws);
         }
         free(wcslist);
-        chdir(target);
         s = index_dir(list, LIST_MAX, target);
         list_size = s.count;
         qsort(list, list_size, sizeof(*list), s_combined);
@@ -279,11 +309,12 @@ main(int argc, char **argv){
         top.data.selection.entries_count = list_size;
         loopinf.info_entries_n = list_size;
         loopinf.choice = NONE;
+        mbstowcs(wtarget, target, PATH_MAX);
         break;
       case SORT_LIST:
         wcslist = rebuild_selection_entries(wcslist, list, list_size, widths);
         handles[TOP_WH]->data.selection.entries = wcslist;
-        print_header(handles[HEADER_WH]->data.buffer.contents[1], widths);
+        print_header(handles[HEADER_WH]->data.buffer.contents[0], widths);
         break;
       case OK:
       default: ;
@@ -303,6 +334,7 @@ main(int argc, char **argv){
   delete_wh(&top);
   delete_wh(&header);
   delete_wh(&info_win);
+  delete_wh(&path_bar);
 
   FILE * f = fopen(OUTFILE, "w");
   if((flags & NOFOLLOW) != 0){
@@ -530,10 +562,11 @@ write_str_to_input_wh(windowhandle *wh, const char *str){
 int
 nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
   char sels[PATH_MAX];
-  windowhandle *top      = handles[TOP_WH];
-  windowhandle *search   = handles[SEARCH_WH];
-  windowhandle *info_win = handles[INFO_WIN_WH];
-  windowhandle *header   = handles[HEADER_WH];
+  windowhandle *top        = handles[TOP_WH];
+  windowhandle *search     = handles[SEARCH_WH];
+  windowhandle *info_win   = handles[INFO_WIN_WH];
+  windowhandle *header     = handles[HEADER_WH];
+  windowhandle *path_bar   = handles[PATH_BAR_WH];
   int top_maxx, top_maxy;
   get_inside_size(top, &top_maxy, &top_maxx);
 
@@ -549,8 +582,9 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
         break;
       case CTRL_U:
         top->curs.y = MAX(top->curs.y - top_maxy/2, get_border_offset(top));
-        break;      case 'j': top->curs.y++; break;
-      case 'k': top->curs.y--; break;
+        break; 
+      case CTRL_N: case 'j': top->curs.y++; break;
+      case CTRL_P: case 'k': top->curs.y--; break;
       case '?':
       case '/': info->mode = SEARCH; break;
       case action_home:  info->choice = HOME;  ret = REFRESH_LIST; break;
@@ -672,9 +706,59 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                   sortmethod = s_time;
                   ret = SORT_LIST;
                   break;
+      case action_edit_path:
+                  write_str_to_input_wh(path_bar, info->target);
+                  info->mode = EDIT_PATH;
+                  break;
+      case action_clear_edit_path:
+                  clear_input_wh(path_bar);
+                  info->mode = EDIT_PATH;
+                  break;
+
       default:
                   ;
     }
+  return ret;
+}
+
+int
+edit_path_loop(windowhandle **handles, size_t n, struct loop_info *info){
+  char sels[PATH_MAX];
+  windowhandle *top    = handles[TOP_WH];
+  windowhandle *path_bar = handles[PATH_BAR_WH];
+  int ret = 0;
+
+  switch(info->ch){
+    case KEY_ESCAPE: 
+      info->mode = NAV;
+      clear_input_wh(path_bar);
+      break;
+    case KEY_BACKSPACE:
+    case KEY_DEL:
+      {
+        int i = delete_to_input_wh(path_bar);
+        path_bar->curs.x -= i;
+        wchar_t tmp[PATH_MAX];
+        mbstowcs(tmp, path_bar->data.input.input, PATH_MAX);
+      }
+      break;
+    case KEY_ENTER:
+      info->mode = NAV;
+      //Backup
+      memset(general_buffer, 0, sizeof(general_buffer));
+      strcpy(general_buffer, info->target);
+      strcpy(info->target, path_bar->data.input.input);
+      clear_input_wh(path_bar);
+      ret = REFRESH_LIST;
+      break;
+    default:
+      {
+          int i = write_to_input_wh(path_bar, info->ch);
+          path_bar->curs.x += i;
+          wchar_t tmp[PATH_MAX];
+          mbstowcs(tmp, path_bar->data.input.input, PATH_MAX);
+      }
+  }
   return ret;
 }
 int

@@ -13,6 +13,8 @@
 - go to original dir            -
 - change sort method            f1 f2 f3
 - open info window              i
+- edit path directy             ^K
+- clear and edit path directy   ^J
 ```
 
 

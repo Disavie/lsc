@@ -1,5 +1,6 @@
 #ifndef LSC_H
 #define LSC_H
+#include <ncurses.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -13,14 +14,22 @@
 #define SEARCH_WH        2
 #define HEADER_WH        3
 #define INFO_WIN_WH      4
+#define PATH_BAR_WH      5
 //Overwrite ncurses OK
 #ifdef OK
 #undef OK
 #endif
 
+//When using nonl(), enter sends \r not \n
+#ifdef KEY_ENTER
+#undef KEY_ENTER
+#define KEY_ENTER '\r'
+#endif
+
 #define curses_setup() \
-  initscr(); noecho(); cbreak(); keypad(stdscr, true); curs_set(1);\
-  mousemask(ALL_MOUSE_EVENTS & ~REPORT_MOUSE_POSITION,NULL); refresh();
+  initscr(); noecho(); raw(); keypad(stdscr, true); curs_set(1);\
+  mousemask(ALL_MOUSE_EVENTS & ~REPORT_MOUSE_POSITION,NULL); refresh();\
+  start_color(); use_default_colors(); nonl();
 
 #define RIGHT_PADDED(wstr, width, margin)          \
     (width) - (margin), (width) - (margin), (wstr), \
@@ -46,6 +55,8 @@
 #define action_home             '~'
 #define action_open_editor      'e'
 #define action_show_info        'i'
+#define action_clear_edit_path  CTRL_J
+#define action_edit_path        CTRL_K
 
 /*
  * Typedef + struct + enum dump
@@ -66,6 +77,7 @@ typedef enum{
   ACTION,
   MSG,
   ERR_MSG,
+  EDIT_PATH,
 }mode_e;
 
 //Quittype
@@ -76,10 +88,11 @@ enum{
 };
 
 typedef enum{
-  START = -3,
-  HOME  = -2,
-  NONE  = -1,
-  NORMAL=  0,
+  DIRECT_EDIT = -4,
+  START       = -3,
+  HOME        = -2,
+  NONE        = -1,
+  NORMAL      =  0,
 }choice_types_e;
 
 typedef enum{
