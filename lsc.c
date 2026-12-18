@@ -19,8 +19,6 @@
 #include <sys/param.h>
 #include <errno.h>
 #include <sys/wait.h>
-struct stat s;
-
 #include <nchelper.h>
 #include <mutil.h>
 #include "lsc.h"
@@ -83,6 +81,7 @@ typedef enum{
   ERROR         = -1,
   OK,
   REFRESH_LIST,
+  SORT_LIST,
 }retvals;
 
 struct col_widths{
@@ -152,7 +151,6 @@ main(int argc, char **argv){
   const char *opts = "natrs";
   int opt;
   int flags = 0;
-  /* Todo: opts */
 
   while((opt = getopt(argc, argv, opts)) != -1){
     switch(opt){
@@ -329,6 +327,11 @@ this_is_the_start:;
     if(loopinf.mode == SEARCH  && strlen(search.data.input.input) == 0)
       search.data.input.default_text = "<esc>";
     if(loopinf.mode != NAV) wh_focus(&search);
+    /*stupid putting this here but idc for now its my program who si gonna
+     * stop me?
+     */
+    mvwchgat(header.win, 1, 0, -1,  A_UNDERLINE |A_BOLD | A_DIM, 0, NULL);
+    wnoutrefresh(header.win);
     doupdate();
     int ch = getch();
     if(ch == CTRL_C){
@@ -363,6 +366,16 @@ this_is_the_start:;
         break;
       case REFRESH_LIST:
         done = 1;
+        break;
+      case SORT_LIST:
+        qsort(list, list_size, sizeof(*list), s_combined);
+        for(size_t i = 0; i < list_size; i++){
+          free(wcslist[i]);
+        }
+        free(wcslist);
+        wcslist = ei_list_to_wcslf(list, list_size, widths);
+        handles[TOP_WH]->data.selection.entries = wcslist;
+        print_header(handles[HEADER_WH]->data.buffer.contents[1], widths);
         break;
       case OK:
       default: ;
@@ -759,15 +772,15 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
                   }
       case KEY_F(1):
                   sortmethod = s_alphabetical;
-                  ret = REFRESH_LIST;
+                  ret = SORT_LIST;
                   break;
       case KEY_F(2):
                   sortmethod = s_size;
-                  ret = REFRESH_LIST;
+                  ret = SORT_LIST;
                   break;
       case KEY_F(3):
                   sortmethod = s_time;
-                  ret = REFRESH_LIST;
+                  ret = SORT_LIST;
                   break;
       default:
                   ;
@@ -786,6 +799,7 @@ search_loop(windowhandle **handles, size_t n, struct loop_info *info){
       clear_input_wh(search);
       search->data.input.default_text = "/ or ?";
       break;
+    case KEY_BACKSPACE:
     case KEY_DEL:
       {
         int i = delete_to_input_wh(search);
@@ -892,10 +906,10 @@ place_win_inside(windowhandle *restrict win, windowhandle * restrict parent){
 
 void
 print_header(wchar_t *header, const struct col_widths widths){
-  const wchar_t *name  = sortmethod == s_alphabetical ? L"*name" :L"name";
-  const wchar_t *perms = L"permissions";
-  const wchar_t *size  = sortmethod == s_size ? L"*size" : L"size";
-  const wchar_t *date  = sortmethod == s_time ? L"*date" : L"date";
+  const wchar_t *name  = sortmethod == s_alphabetical ? L"*name"  :L"name";
+  const wchar_t *perms = L"permissions";                                 
+  const wchar_t *size  = sortmethod == s_size ?         L"*size" : L"size";
+  const wchar_t *date  = sortmethod == s_time ?         L"*date" : L"date";
 
 
   swprintf(header, HEADERSTRLEN,
