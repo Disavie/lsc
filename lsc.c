@@ -275,6 +275,7 @@ main(int argc, char **argv){
         top.data.selection.entries = wcslist;
         top.data.selection.entries_count = list_size;
         loopinf.info_entries_n = list_size;
+        loopinf.choice = NONE;
         break;
       case SORT_LIST:
         wcslist = rebuild_selection_entries(wcslist, list, list_size, widths);
