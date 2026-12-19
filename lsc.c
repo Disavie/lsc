@@ -631,7 +631,7 @@ nav_loop(windowhandle **handles, size_t n, struct loop_info *info){
       case action_rename:
                 info->mode = ACTION;
                 info->action = _rename;
-                wcstombs(sels, top->data.selection.entries[top->data.selection.selection], PATH_MAX);
+                wcstombs(sels,  info->info_entries[top->data.selection.selection].ws, PATH_MAX);
                 memset(general_buffer, 0, sizeof(general_buffer));
                 realpath(sels, general_buffer);
                 write_str_to_input_wh(search, general_buffer);
@@ -819,6 +819,7 @@ action_loop(windowhandle **handles, size_t n, struct loop_info *info){
       clear_input_wh(search);
       search->data.input.default_text = "/ or ?";
       break;
+    case KEY_BACKSPACE:
     case KEY_DEL:
       {
         int i = delete_to_input_wh(search);
@@ -836,6 +837,7 @@ action_loop(windowhandle **handles, size_t n, struct loop_info *info){
       if(info->action == _mkdir | info->action == _create)
         info->action_argv[0] = search->data.input.input;
       int rc = info->action(info->action_argc, info->action_argv);
+      clear_input_wh(search);
       if(rc == -1){
         info->mode = ERR_MSG;
         clear_input_wh(search);
@@ -845,6 +847,7 @@ action_loop(windowhandle **handles, size_t n, struct loop_info *info){
         write_str_to_input_wh(search, general_buffer);
       }
       ret = rc == -1 ? ERROR : REFRESH_LIST;
+      info->mode = NAV;
       info->choice = NONE;
       break;
     default:
